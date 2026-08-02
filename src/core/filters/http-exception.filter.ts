@@ -47,18 +47,21 @@ export class HttpExceptionFilter implements ExceptionFilter {
     this.logger.error(`${request.method} ${request.url}: ${status} ${message}\n${e.stack}`);
 
     if (e instanceof HttpException) {
-      // Wrapped HttpException
+      // Wrapped HttpException — 도메인 예외 팩토리 산출물. 코드/메시지는 정의부의 것 그대로.
       if (isDebugDetailEnabled) e.setDebugDetail(error);
       response.status(status).json(LogSanitizer.sanitize(e.getResponse()));
     } else if (e instanceof NestHttpException) {
-      // NestJs HttpException
-      if (isDebugDetailEnabled) {
-        const errorResponse = new HttpException('NEST_HTTP_EXCEPTION', message, status);
-        errorResponse.setDebugDetail(error);
-        response.status(status).json(LogSanitizer.sanitize(errorResponse.getResponse()));
-      } else {
-        response.status(status).json(LogSanitizer.sanitize(e.getResponse()));
-      }
+      // 프레임워크 예외(AuthGuard 401, ValidationPipe 400, throttler 429 등).
+      // debug 여부와 무관하게 **항상 envelope로 감싼다** — dev/prod 응답 형태 불일치 금지.
+      // (구현이 debug 분기에서만 감싸면 FE가 두 가지 에러 모양을 처리해야 한다.)
+      // 코드는 String(status): common.exception 공통 코드('400'/'401'/'429'…)와 일치.
+      // 원본 getResponse()의 message(문자열 | 배열)를 보존한다 — ValidationPipe의 필드별 오류 배열 유실 금지.
+      const original = e.getResponse();
+      const originalMessage =
+        typeof original === 'string' ? original : ((original as { message?: string | string[] }).message ?? message);
+      const errorResponse = new HttpException(String(status), originalMessage, status);
+      if (isDebugDetailEnabled) errorResponse.setDebugDetail(error);
+      response.status(status).json(LogSanitizer.sanitize(errorResponse.getResponse()));
     } else {
       // Unhandled Error
       const errorResponse = new HttpException('500', message, status);

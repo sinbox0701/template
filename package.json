@@ -58,6 +58,7 @@
     "migration:verify": "bash scripts/migration-verify.sh",
     "seed": "ts-node -r tsconfig-paths/register src/lib/database/setup.ts",
     "mock:seed": "ts-node -r tsconfig-paths/register src/lib/database/setup-mock.ts",
+    "extract:errors": "ts-node scripts/extract-error-codes.ts",
     "docker:up": "docker compose up -d",
     "docker:up:build": "docker compose up -d --build",
     "docker:logs": "docker compose logs -f app",

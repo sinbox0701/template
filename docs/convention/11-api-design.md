@@ -83,6 +83,13 @@ GET    /roles          역할 목록
 
 - 예외는 **인라인 금지**, 도메인 `exception/` 팩토리 상수를 던진다 (`04-layer-responsibility.md`). 성공 응답은 `R.*` envelope.
 
+### 에러 envelope와 에러코드 컨벤션
+
+- **dev/prod 무관 항상 같은 envelope**: `{ success: false, error: { code, message } }`. 프레임워크 예외(AuthGuard 401, ValidationPipe 400, throttler 429 등)도 전역 필터가 **항상** envelope로 감싼다 — debug 분기에서만 감싸면 FE가 두 가지 에러 모양을 처리해야 한다. ValidationPipe의 필드별 `message` 배열은 원형 그대로 보존된다.
+- **에러코드 형식: `{status}_{DOMAIN}_{CAUSE}`** (예: `404_USER_NOT_FOUND`, `409_ATTACHMENT_ALREADY_ATTACHED`, `503_AUTH_SESSION_REVOCATION_FAILED`). 코드만 봐도 상태·도메인·원인이 읽히고, 도메인 간 충돌이 없다. 프레임워크 공통 예외는 상태 숫자 코드(`'400'`/`'401'`/`'429'`…)를 쓴다(`common.exception.ts`).
+- 코드는 FE 분기의 계약이므로 **안정적 문자열**이다 — 변경은 Breaking(→ `/fe-changes`).
+- **에러코드 추출 도구**: `pnpm extract:errors` — `src/modules/**/exception/`을 정적 파싱해 루트 `error-codes.json`(key/code/message/status/domain)을 생성하고, 직전 파일과의 added/removed/modified diff를 보고한다. **FE 전달물**이므로 예외를 추가/변경한 PR에서 재생성해 함께 커밋한다. (한계: 코드 인자가 문자열 리터럴이 아닌 상수 참조면 추출에서 빠진다 — 코드 판별 상수가 필요한 예외만 예외적으로 상수를 쓴다.)
+
 ## 5. 컬렉션 규약 (필터·정렬·페이지네이션)
 
 - 목록 조회의 필터·정렬·페이지 파라미터는 **전부 쿼리스트링**이며, 매번 새로 선언하지 않고 베이스 DTO를 `IntersectionType`으로 조합한다.

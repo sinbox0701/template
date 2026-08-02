@@ -253,7 +253,7 @@ sequenceDiagram
 // 본문 없음 — R.empty()
 { "success": true }
 // 에러 — 전역 필터(http-exception.filter.ts) + exception/ 팩토리 상수
-{ "success": false, "error": { "code": "USER_NOT_FOUND", "message": "사용자를 찾을 수 없습니다." } }
+{ "success": false, "error": { "code": "404_USER_NOT_FOUND", "message": "사용자를 찾을 수 없습니다." } }
 ```
 
 - 에러 `code`는 예외 팩토리(`exception/`)가 정하는 **안정적 문자열**이다 — FE는 `message`(가변)가 아니라 `code`로 분기한다. `code` 변경은 Breaking(→ `/fe-changes`).

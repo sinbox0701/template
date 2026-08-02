@@ -1,0 +1,202 @@
+{
+  "generatedAt": "2026-08-02T14:06:32.380Z",
+  "totalCount": 28,
+  "errors": [
+    {
+      "key": "INVALID_CREDENTIALS",
+      "code": "401_AUTH_INVALID_CREDENTIALS",
+      "defaultMessage": "이메일 또는 비밀번호가 올바르지 않습니다.",
+      "httpStatus": 401,
+      "domain": "auth/exception"
+    },
+    {
+      "key": "INVALID_REFRESH_TOKEN",
+      "code": "401_AUTH_INVALID_REFRESH_TOKEN",
+      "defaultMessage": "유효하지 않은 refresh token입니다. 다시 로그인해주세요.",
+      "httpStatus": 401,
+      "domain": "auth/exception"
+    },
+    {
+      "key": "ACCOUNT_LOCKED",
+      "code": "429_AUTH_ACCOUNT_LOCKED",
+      "defaultMessage": "로그인 시도가 너무 많아 계정이 일시적으로 잠겼습니다. 잠시 후 다시 시도해주세요.",
+      "httpStatus": 429,
+      "domain": "auth/exception"
+    },
+    {
+      "key": "SESSION_REVOCATION_FAILED",
+      "code": "503_AUTH_SESSION_REVOCATION_FAILED",
+      "defaultMessage": "세션 무효화를 완료하지 못했습니다. 잠시 후 다시 시도해주세요.",
+      "httpStatus": 503,
+      "domain": "auth/exception"
+    },
+    {
+      "key": "INVALID_DOCUMENT",
+      "code": "400_POLICY_INVALID_DOCUMENT",
+      "defaultMessage": "정책 문서가 유효하지 않습니다.",
+      "httpStatus": 400,
+      "domain": "identity/exception"
+    },
+    {
+      "key": "DELEGATION_DENIED",
+      "code": "403_ATTACHMENT_DELEGATION_DENIED",
+      "defaultMessage": "해당 대상에게 권한을 부여/회수할 수 없습니다.",
+      "httpStatus": 403,
+      "domain": "identity/exception"
+    },
+    {
+      "key": "ACCESS_DENIED",
+      "code": "403_SESSION_ACCESS_DENIED",
+      "defaultMessage": "해당 계정의 세션을 관리할 권한이 없습니다.",
+      "httpStatus": 403,
+      "domain": "identity/exception"
+    },
+    {
+      "key": "ACCESS_DENIED",
+      "code": "403_USER_ACCESS_DENIED",
+      "defaultMessage": "해당 사용자에 대한 권한이 없습니다.",
+      "httpStatus": 403,
+      "domain": "identity/exception"
+    },
+    {
+      "key": "NOT_FOUND",
+      "code": "404_ATTACHMENT_NOT_FOUND",
+      "defaultMessage": "부착을 찾을 수 없습니다.",
+      "httpStatus": 404,
+      "domain": "identity/exception"
+    },
+    {
+      "key": "PRINCIPAL_NOT_FOUND",
+      "code": "404_ATTACHMENT_PRINCIPAL_NOT_FOUND",
+      "defaultMessage": "부착 대상을 찾을 수 없습니다.",
+      "httpStatus": 404,
+      "domain": "identity/exception"
+    },
+    {
+      "key": "NOT_FOUND",
+      "code": "404_POLICY_NOT_FOUND",
+      "defaultMessage": "정책을 찾을 수 없습니다.",
+      "httpStatus": 404,
+      "domain": "identity/exception"
+    },
+    {
+      "key": "NOT_FOUND",
+      "code": "404_ROLE_NOT_FOUND",
+      "defaultMessage": "역할을 찾을 수 없습니다.",
+      "httpStatus": 404,
+      "domain": "identity/exception"
+    },
+    {
+      "key": "NOT_FOUND",
+      "code": "404_SESSION_NOT_FOUND",
+      "defaultMessage": "세션을 찾을 수 없습니다.",
+      "httpStatus": 404,
+      "domain": "identity/exception"
+    },
+    {
+      "key": "NOT_FOUND",
+      "code": "404_TEAM_NOT_FOUND",
+      "defaultMessage": "소속팀을 찾을 수 없습니다.",
+      "httpStatus": 404,
+      "domain": "identity/exception"
+    },
+    {
+      "key": "NOT_FOUND",
+      "code": "404_USER_NOT_FOUND",
+      "defaultMessage": "사용자를 찾을 수 없습니다.",
+      "httpStatus": 404,
+      "domain": "identity/exception"
+    },
+    {
+      "key": "ALREADY_ATTACHED",
+      "code": "409_ATTACHMENT_ALREADY_ATTACHED",
+      "defaultMessage": "이미 부착된 정책입니다.",
+      "httpStatus": 409,
+      "domain": "identity/exception"
+    },
+    {
+      "key": "ALREADY_DETACHED",
+      "code": "409_ATTACHMENT_ALREADY_DETACHED",
+      "defaultMessage": "이미 회수된 부착입니다.",
+      "httpStatus": 409,
+      "domain": "identity/exception"
+    },
+    {
+      "key": "POLICY_NOT_ACTIVE",
+      "code": "409_ATTACHMENT_POLICY_NOT_ACTIVE",
+      "defaultMessage": "폐기된 정책은 부착할 수 없습니다.",
+      "httpStatus": 409,
+      "domain": "identity/exception"
+    },
+    {
+      "key": "ALREADY_DEPRECATED",
+      "code": "409_POLICY_ALREADY_DEPRECATED",
+      "defaultMessage": "이미 폐기된 정책입니다.",
+      "httpStatus": 409,
+      "domain": "identity/exception"
+    },
+    {
+      "key": "BUILTIN_IMMUTABLE",
+      "code": "409_POLICY_BUILTIN_IMMUTABLE",
+      "defaultMessage": "기본 제공(builtin) 정책은 수정·폐기할 수 없습니다.",
+      "httpStatus": 409,
+      "domain": "identity/exception"
+    },
+    {
+      "key": "HAS_ATTACHMENTS",
+      "code": "409_POLICY_HAS_ATTACHMENTS",
+      "defaultMessage": "부착 이력이 있는 정책은 삭제할 수 없습니다. 폐기(deprecate)로 회수하세요.",
+      "httpStatus": 409,
+      "domain": "identity/exception"
+    },
+    {
+      "key": "NAME_DUPLICATED",
+      "code": "409_POLICY_NAME_DUPLICATED",
+      "defaultMessage": "이미 사용 중인 정책 이름입니다.",
+      "httpStatus": 409,
+      "domain": "identity/exception"
+    },
+    {
+      "key": "HAS_TEAMS",
+      "code": "409_ROLE_HAS_TEAMS",
+      "defaultMessage": "소속팀이 있는 역할은 삭제할 수 없습니다.",
+      "httpStatus": 409,
+      "domain": "identity/exception"
+    },
+    {
+      "key": "NAME_DUPLICATED",
+      "code": "409_ROLE_NAME_DUPLICATED",
+      "defaultMessage": "이미 사용 중인 역할 이름입니다.",
+      "httpStatus": 409,
+      "domain": "identity/exception"
+    },
+    {
+      "key": "ALREADY_REVOKED",
+      "code": "409_SESSION_ALREADY_REVOKED",
+      "defaultMessage": "이미 무효화된 세션입니다.",
+      "httpStatus": 409,
+      "domain": "identity/exception"
+    },
+    {
+      "key": "HAS_MEMBERS",
+      "code": "409_TEAM_HAS_MEMBERS",
+      "defaultMessage": "소속 사용자가 있는 팀은 삭제할 수 없습니다.",
+      "httpStatus": 409,
+      "domain": "identity/exception"
+    },
+    {
+      "key": "NAME_DUPLICATED",
+      "code": "409_TEAM_NAME_DUPLICATED",
+      "defaultMessage": "이미 사용 중인 소속팀 이름입니다.",
+      "httpStatus": 409,
+      "domain": "identity/exception"
+    },
+    {
+      "key": "EMAIL_DUPLICATED",
+      "code": "409_USER_EMAIL_DUPLICATED",
+      "defaultMessage": "이미 사용 중인 이메일입니다.",
+      "httpStatus": 409,
+      "domain": "identity/exception"
+    }
+  ]
+}
