@@ -7,7 +7,7 @@ import {
   ListTeamScopeResolver,
   StatementAccessPolicyProvider,
 } from '@/lib/access-control';
-import { AuthModule } from '@/modules/auth/auth.module';
+import { AuthModule } from '@/modules/auth';
 import { SESSION_LEDGER_PORT } from '@/modules/auth/session-ledger.port';
 import { USER_CREDENTIAL_PORT } from '@/modules/auth/user-credential.port';
 

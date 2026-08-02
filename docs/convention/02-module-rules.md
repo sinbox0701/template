@@ -155,21 +155,36 @@ orchestration 모듈이 외부 도메인 서비스를 직접 DI 받을 수 있�
 - **`RequestContext.create(orm.em, …)`**: 비동기 핸들러는 요청 EM 컨텍스트 밖이므로 새 EM fork를 열어야 안전하게 DB 작업이 된다(없으면 글로벌 컨텍스트 경고/에러).
 - 핸들러는 등록만 하면 동작한다 — `IdentityModule` providers에 핸들러 클래스를 추가한다(`EventEmitterModule`은 전역 배선됨).
 
+## 모듈 공개면 (public 배럴)
+
+타 모듈 접근은 **모듈 루트의 `index.ts`(public 배럴)** 또는 **포트 계약(`*.port.ts`)**으로만 한다. 내부 파일 deep import는 dep-cruiser가 차단한다.
+
+- **배럴에 줄을 추가하는 것 = "이 심볼을 외부에 공개한다"는 의사표명**이며 리뷰 대상이다. 공개면은 named export로만 늘린다 — `export *`는 eslint가 차단한다(내부에 export를 추가하는 순간 의도 없이 공개면이 늘어나는 것 방지).
+- **포트(`*.port.ts`)는 배럴에 넣지 않는다.** 상호 참조 모듈(auth↔identity)이 배럴로 포트를 가져가면 `index → module → 상대 index → 상대 module → index` 순환이 생겨 데코레이터 평가 시점에 토큰이 `undefined`로 주입된다. 포트는 파일명 자체가 공개 계약 선언이므로 deep import를 허용한다.
+- **자기 모듈의 `index.ts`를 import하지 않는다** (`no-self-barrel-import`). 같은 모듈 내부는 구체 파일 경로로 import한다 — 배럴은 모듈 *사이*의 문이지 모듈 *안*의 통로가 아니다.
+- **테스트(`tests/`)는 내부 경로를 직접 import한다.** 배럴은 프로덕션 코드 간 경계 규율이며, 유닛 테스트가 배럴을 경유하면 공개면 전체가 로드되어 느려질 뿐이다.
+- 합성 루트(`app.module.ts` 등 src 루트 파일)도 예외 없이 배럴/포트 경유만 한다. 전역 provider는 모듈이 직접 export한다(예: `IdentityModule`(@Global)의 `ACCESS_POLICY_PROVIDER`).
+- **배럴 내용물은 사람 리뷰 책임이다.** dep-cruiser는 직접 간선만 검사하므로, 배럴이 내부 service/repository를 재수출하면 `no-cross-module-services`/`internals`의 기계 검사를 우회할 수 있다. 배럴에는 Module·provider·공개 DTO만 — service/repository 재수출은 리뷰에서 막는다.
+
 ## 모듈 경계 자동 강제 (`dep:check` / dependency-cruiser)
 
-위 규칙들(레이어 방향, 도메인 간 직접 import 금지, 순환 금지)은 사람 리뷰가 아니라 **의존 그래프 fitness function으로 기계 강제**된다. ESLint(문법)가 못 잡는 "A 도메인이 B 도메인의 repository를 직접 import" 같은 경계 침식을 잡는다.
+위 규칙들(레이어 방향, 도메인 간 직접 import 금지, 순환 금지, 모듈 공개면)은 사람 리뷰가 아니라 **의존 그래프 fitness function으로 기계 강제**된다. ESLint(문법)가 못 잡는 "A 도메인이 B 도메인의 repository를 직접 import" 같은 경계 침식을 잡는다.
 
 - 실행: **`pnpm dep:check`** (`.dependency-cruiser.cjs`). 로컬에서 수동 실행 가능하고, **CI에서 `build` 앞 단계로 차단**한다(`error` 룰 위반 시 PR 실패).
 - 레이어 의존: 막는 것은 **위로 향하는 의존**(하위 레이어 `common`/`core`/`lib` → `modules`)뿐이다. 단계 체인 강제가 아니다 — `modules`는 `common`/`core`/`lib`를 자유롭게 import하고, `core → lib`도 허용된다(`AuthGuard`가 `lib/access-control` 사용).
 
-| 룰                          | severity | 의미                                                                                                                                                                                                                                    |
-| --------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `no-circular`               | error    | 순환 의존 금지. 공통부를 아래 레이어로 내리거나 이벤트로 분리                                                                                                                                                                           |
-| `no-common-to-modules`      | error    | `common`(순수 유틸)은 `modules`(도메인)를 알면 안 됨                                                                                                                                                                                    |
-| `no-core-to-modules`        | error    | `core`(앱 전역 인프라)는 특정 도메인에 의존 금지                                                                                                                                                                                        |
-| `no-lib-to-modules`         | error    | `lib`(외부 인프라)은 도메인에 의존 금지                                                                                                                                                                                                 |
-| `no-cross-module-internals` | error    | 다른 도메인의 `*.repository.ts`/`*.entity.ts` 직접 import 금지. 도메인 간 읽기는 ReadService, 쓰기 연계는 이벤트 (`04`/`10`)                                                                                                            |
-| `no-cross-module-services`  | warn     | 차단이 아니라 신호. 도메인 간 동기 연결은 한방향 직접 호출이 기본(#동기-vs-비동기-연결-선택)이나, cross-module service import가 늘면 경계 침식 신호 — 읽기만 필요하면 `*-read.service.ts`, 순환·트랜잭션 분리는 이벤트 검토 (`MOD-004`) |
-| `no-common-to-app-layers`   | warn     | `common → core/lib` 결합은 표면화만(현재 로거/타입 일부 결합). 새 코드에서 늘리지 말 것                                                                                                                                                 |
+| 룰                            | severity | 의미                                                                                                                                   |
+| ----------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `no-circular`                 | error    | 순환 의존 금지. 공통부를 아래 레이어로 내리거나 이벤트로 분리                                                                          |
+| `no-common-to-modules`        | error    | `common`(순수 유틸)은 `modules`(도메인)를 알면 안 됨                                                                                   |
+| `no-core-to-modules`          | error    | `core`(앱 전역 인프라)는 특정 도메인에 의존 금지                                                                                       |
+| `no-lib-to-modules`           | error    | `lib`(외부 인프라)은 도메인에 의존 금지                                                                                                |
+| `no-cross-module-internals`   | error    | 다른 도메인의 `*.repository.ts`/`*.entity.ts` 직접 import 금지. 도메인 간 읽기는 ReadService, 쓰기 연계는 이벤트 (`04`/`10`)           |
+| `no-cross-module-services`    | error    | 다른 도메인의 `*.service.ts` 직접 import 금지(읽기 전용 `*-read.service.ts`만 예외). 동기 연계는 배럴 공개 provider·포트로 (`MOD-004`) |
+| `no-entity-to-upper` 외 3종   | error    | 같은 모듈 내부 레이어 방향(controller→service→repository→entity) 역행·건너뛰기 금지 (`04`)                                             |
+| `no-cross-module-deep-import` | error    | 타 모듈은 public 배럴(`index.ts`)·포트(`*.port.ts`)로만 접근. 내부 파일 deep import 금지 (위 "모듈 공개면" 절)                         |
+| `no-app-root-deep-import`     | error    | 합성 루트(src 루트 파일)도 모듈 접근은 배럴/포트 경유만 (생성물 `metadata.ts` 제외)                                                    |
+| `no-self-barrel-import`       | error    | 자기 모듈의 `index.ts` import 금지 — 배럴 순환은 주입 시점 `undefined`로 나타남                                                        |
+| `no-common-to-app-layers`     | warn     | `common → core/lib` 결합은 표면화만(현재 로거/타입 일부 결합). 새 코드에서 늘리지 말 것                                                |
 
 > PR이 `dep:check`에서 막히면 위 표에서 어떤 경계를 넘었는지 확인한다. 이 fitness function이 `01-project-structure.md`(레이어 배치)와 이 문서(모듈 경계)를 _실제로_ 집행하는 장치다.

@@ -10,6 +10,13 @@
  *   2) 모듈 간 내부 침투 금지: 타 도메인의 entity/repository/service 직접 import 금지
  *      (도메인 간 읽기는 그 도메인이 공개한 *-read.service.ts만, 쓰기 연계는 이벤트).
  *   3) common은 순수 유지: core/lib에 대한 런타임 결합 지양 (warn).
+ *   4) 모듈 내부 레이어 방향: 같은 모듈 안에서 controller→service→repository→entity 단방향.
+ *      역방향(entity→service 등)과 건너뛰기(controller→repository/entity)를 금지한다
+ *      (04-layer-responsibility.md — controller가 repository 직행 시 service 2차 판정 우회).
+ *   5) 모듈 공개면: 타 모듈 접근은 public 배럴(index.ts)과 포트 계약(*.port.ts)로만.
+ *      내부 파일 deep import 금지. 자기 모듈의 배럴 import도 금지(배럴 순환 → 주입 시점 undefined).
+ *      포트를 배럴 밖에 두는 이유: 상호 참조 모듈(auth↔identity)이 배럴로 포트를 가져가면
+ *      index 순환이 생긴다 — 포트는 파일명이 곧 공개 계약 선언 (02-module-rules.md).
  *
  * 주의: 이건 "modules → lib → core → common" 같은 단계 체인을 강제하는 게 아니다.
  *   modules는 common/core/lib를 모두 자유롭게 import한다. 막는 것은 (a) 위로 향하는 의존과
@@ -63,18 +70,85 @@ module.exports = {
     {
       name: 'no-cross-module-services',
       comment:
-        '도메인 간 동기 연결은 Module imports/exports를 통한 "한방향" 직접 호출이 기본이다 ' +
-        '(02-module-rules.md#동기-vs-비동기-연결-선택). 순환은 no-circular가 error로 차단한다. ' +
-        '이 warn은 차단이 아니라 신호다 — cross-module service import가 늘어나면 경계 침식이 ' +
-        '시작됐다는 뜻이니, 읽기만 필요하면 *-read.service.ts, 순환·트랜잭션 분리가 필요하면 ' +
-        '이벤트 전환을 검토하라 (MOD-004).',
-      severity: 'warn',
+        '다른 도메인의 service를 직접 import 금지(ReadService 제외). 도메인 간 읽기는 그 도메인이 공개한 ' +
+        '*ReadService(`*-read.service.ts`)만 주입하고, 쓰기 연계는 이벤트를 사용하라. service를 무분별하게 ' +
+        '가로질러 부르면 모듈 경계가 붕괴된다 (04-layer-responsibility.md / 10-query-strategy.md).',
+      severity: 'error',
       from: { path: '^src/modules/([^/]+)/' },
       to: {
         // 타 도메인의 *.service.ts. 같은 모듈 내부와 읽기 전용 *-read.service.ts(공개 읽기 API)는 예외.
         path: '^src/modules/([^/]+)/.+\\.service\\.ts$',
         pathNot: ['^src/modules/$1/', '[-.]read\\.service\\.ts$'],
       },
+    },
+    {
+      name: 'no-entity-to-upper',
+      comment:
+        '엔티티는 아무것도 모른다. 같은 모듈의 service/controller/repository import 금지 (04-layer-responsibility.md).',
+      severity: 'error',
+      from: { path: '^src/modules/([^/]+)/.+\\.entity\\.ts$' },
+      to: { path: '^src/modules/$1/.+\\.(service|controller|repository)\\.ts$' },
+    },
+    {
+      name: 'no-repository-to-upper',
+      comment: '리포지토리는 엔티티만 안다. 같은 모듈의 service/controller import 금지 (04-layer-responsibility.md).',
+      severity: 'error',
+      from: { path: '^src/modules/([^/]+)/.+\\.repository\\.ts$' },
+      to: { path: '^src/modules/$1/.+\\.(service|controller)\\.ts$' },
+    },
+    {
+      name: 'no-controller-to-repository',
+      comment:
+        '컨트롤러는 서비스만 경유한다. 같은 모듈의 repository/entity/source/store 직접 import 금지 — ' +
+        'repository류 직행은 service의 2차 판정(loadAndAuthorize 등)을 우회한다 (04/05, source·store는 repository-인접 계층).',
+      severity: 'error',
+      from: { path: '^src/modules/([^/]+)/.+\\.controller\\.ts$' },
+      to: { path: '^src/modules/$1/.+\\.(repository|entity|source|store)\\.ts$' },
+    },
+    {
+      name: 'no-service-to-controller',
+      comment:
+        '서비스는 컨트롤러를 모른다. HTTP 관심사가 도메인 로직으로 역류하는 것 금지 (04-layer-responsibility.md).',
+      severity: 'error',
+      from: { path: '^src/modules/([^/]+)/.+\\.service\\.ts$' },
+      to: { path: '^src/modules/$1/.+\\.controller\\.ts$' },
+    },
+    {
+      name: 'no-cross-module-deep-import',
+      comment:
+        '타 모듈은 public 배럴(index.ts) 또는 포트 계약(*.port.ts)로만 접근한다. 내부 파일 deep import는 ' +
+        '모듈의 모든 파일을 사실상 공개 API로 만든다 (02-module-rules.md).',
+      severity: 'error',
+      from: { path: '^src/modules/([^/]+)/' },
+      to: {
+        path: '^src/modules/[^/]+/.+',
+        pathNot: [
+          '^src/modules/$1/', // 같은 모듈 내부는 자유
+          '^src/modules/[^/]+/index\\.ts$', // 타 모듈의 배럴은 허용
+          '^src/modules/[^/]+/[^/]+\\.port\\.ts$', // 포트 계약은 deep import 허용 (배럴 순환 방지)
+        ],
+      },
+    },
+    {
+      name: 'no-app-root-deep-import',
+      comment:
+        '합성 루트(app.module 등 src 루트 파일)도 모듈 접근은 배럴/포트 경유만 — 배럴을 우회하는 구멍을 남기지 않는다.',
+      severity: 'error',
+      // metadata.ts는 Swagger 메타데이터 생성물(gitignore) — 컨트롤러/DTO 전수 참조가 정상이라 제외.
+      from: { path: '^src/[^/]+\\.ts$', pathNot: '^src/metadata\\.ts$' },
+      to: {
+        path: '^src/modules/[^/]+/.+',
+        pathNot: ['^src/modules/[^/]+/index\\.ts$', '^src/modules/[^/]+/[^/]+\\.port\\.ts$'],
+      },
+    },
+    {
+      name: 'no-self-barrel-import',
+      comment:
+        '자기 모듈의 index.ts import 금지 — 배럴 경유 순환은 데코레이터 평가 시점에 undefined 주입으로 나타나는 ' +
+        'NestJS 대표 함정이다. 같은 모듈 내부는 구체 파일 경로로 import한다.',
+      severity: 'error',
+      from: { path: '^src/modules/([^/]+)/(?!index\\.ts)' },
+      to: { path: '^src/modules/$1/index\\.ts$' },
     },
     {
       name: 'no-common-to-app-layers',

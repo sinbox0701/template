@@ -21,8 +21,8 @@ import { KyselyModule } from './lib/database/kysely/kysely.module';
 import { MailModule } from './lib/mail/mail.module';
 import { RedisModule } from './lib/redis/redis.module';
 import { StorageModule } from './lib/storage/storage.module';
-import { AuthModule } from './modules/auth/auth.module';
-import { IdentityModule } from './modules/identity/identity.module';
+import { AuthModule } from './modules/auth';
+import { IdentityModule } from './modules/identity';
 
 @Module({
   imports: [

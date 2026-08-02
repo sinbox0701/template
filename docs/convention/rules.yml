@@ -38,8 +38,8 @@ rules:
     doc: '02-module-rules.md#모듈-경계-자동-강제-depcheck--dependency-cruiser'
 
   - id: MOD-004
-    statement: '도메인 간 동기 연결은 Module imports/exports를 통한 한방향 직접 호출이 기본이다(같은 트랜잭션·즉시 결과 필요 시 특히). 서로 마주 부르는 순환은 금지 — 순환이 생기거나 트랜잭션 경계가 달라도 되면 이벤트(비동기)로 전환한다. cross-module service import 증가는 depcruise warn이 신호로 잡는다.'
-    severity: warn
+    statement: '도메인 간 동기 연결은 Module imports/exports를 통한 한방향 연결이 기본이다(같은 트랜잭션·즉시 결과 필요 시 특히). 타 도메인 `*.service.ts` 직접 import는 금지(depcruise error — 읽기 전용 `*-read.service.ts`만 예외)이며, 동기 연계는 배럴 공개 provider·포트 계약으로 한다. 서로 마주 부르는 순환은 금지 — 순환이 생기거나 트랜잭션 경계가 달라도 되면 이벤트(비동기)로 전환한다.'
+    severity: error
     enforcement:
       type: depcruise
       ref: no-cross-module-services
@@ -94,6 +94,32 @@ rules:
     enforcement:
       type: review-only
     doc: '02-module-rules.md#분리가-필요한-신호'
+
+  - id: MOD-012
+    statement: '타 모듈 접근은 public 배럴(`index.ts`) 또는 포트 계약(`*.port.ts`)로만 한다 — 내부 파일 deep import 금지(합성 루트 포함). 포트는 배럴에 넣지 않는다(상호 참조 모듈의 index 순환 방지 — 파일명이 곧 공개 계약 선언).'
+    severity: error
+    enforcement:
+      type: depcruise
+      ref:
+        - no-cross-module-deep-import
+        - no-app-root-deep-import
+    doc: '02-module-rules.md#모듈-경계-자동-강제-depcheck--dependency-cruiser'
+
+  - id: MOD-013
+    statement: '자기 모듈의 배럴(`index.ts`)을 import하지 않는다 — 배럴 경유 순환은 데코레이터 평가 시점 undefined 주입으로 나타난다. 같은 모듈 내부는 구체 파일 경로로 import한다.'
+    severity: error
+    enforcement:
+      type: depcruise
+      ref: no-self-barrel-import
+    doc: '02-module-rules.md#모듈-경계-자동-강제-depcheck--dependency-cruiser'
+
+  - id: MOD-014
+    statement: '모듈 배럴에서 `export *`를 금지한다 — 공개면은 named export로만 늘린다(무엇이 공개되는지 배럴만 봐도 보이게).'
+    severity: error
+    enforcement:
+      type: eslint
+      ref: no-restricted-syntax
+    doc: '02-module-rules.md#모듈-경계-자동-강제-depcheck--dependency-cruiser'
 
   # ── LAYER: 04-layer-responsibility.md ──
   - id: LAYER-001
@@ -200,6 +226,18 @@ rules:
       type: review-only
     doc: '04-layer-responsibility.md#exception'
 
+  - id: LAYER-015
+    statement: '모듈 내부 레이어 방향은 controller→service→repository→entity 단방향이다. 역방향(entity/repository→상위)과 건너뛰기(controller→repository/entity/source/store 직행 — service 2차 판정 우회)를 금지한다.'
+    severity: error
+    enforcement:
+      type: depcruise
+      ref:
+        - no-entity-to-upper
+        - no-repository-to-upper
+        - no-controller-to-repository
+        - no-service-to-controller
+    doc: '04-layer-responsibility.md#ai-quick-reference'
+
   # ── AC: 05-access-control.md ──
   - id: AC-001
     statement: '보호 라우트에는 반드시 `@Requires(actionCode)`를 선언하고, 인증 불필요 라우트만 `@Public()`을 쓴다. 둘 다 없으면 default-deny로 거부된다(인증만으로 통과하지 않는다). 액션 코드는 `action.codes.ts` 레지스트리에 등록된 것만 쓴다.'
@@ -284,6 +322,31 @@ rules:
     enforcement:
       type: review-only
     doc: '05-access-control.md#정책-문서-statement'
+
+  # ── NAME: 06-naming-and-style.md ──
+  - id: NAME-001
+    statement: '파일명 접미사(`*.service.ts` 등)와 export 클래스명은 일치해야 한다(`user.service.ts` → `UserService`). 접미사 규율은 dep-cruiser 레이어 규칙·모듈 배럴 규칙의 판정 근거다 — 무너지면 그 규칙들이 조용히 무력화된다.'
+    severity: error
+    enforcement:
+      type: eslint
+      ref: local/filename-class-match
+    doc: '06-naming-and-style.md#파일명--클래스명'
+
+  - id: NAME-002
+    statement: 'DTO에서 `| null` 유니온을 금지한다 — nullable은 `?:` optional로 표현한다. orval이 FE 타입을 생성할 때 `T | null`과 `T | undefined`가 다른 타입으로 갈라져 소비측 분기가 늘기 때문이다.'
+    severity: error
+    enforcement:
+      type: eslint
+      ref: no-restricted-syntax
+    doc: '06-naming-and-style.md#dto'
+
+  - id: NAME-003
+    statement: '`.request.ts`/`.response.ts` 파일 분리를 금지한다 — DTO는 행위별 bundled `.dto.ts` 한 파일에 Request+Response를 함께 둔다.'
+    severity: error
+    enforcement:
+      type: eslint
+      ref: no-restricted-syntax
+    doc: '06-naming-and-style.md#dto'
 
   # ── QRY: 10-query-strategy.md ──
   - id: QRY-001

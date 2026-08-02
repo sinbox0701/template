@@ -17,17 +17,18 @@ export class LoginRequest {
 export class LoginResponse {
   /** 사용자 ID */
   id!: number;
-  /** 소속팀 ID (미배정이면 null) */
-  teamId!: number | null;
-  /** 역할(권한군) ID (미배정이면 null) */
-  roleId!: number | null;
+  /** 소속팀 ID (미배정이면 없음) */
+  teamId?: number;
+  /** 역할(권한군) ID (미배정이면 없음) */
+  roleId?: number;
 
   /** AuthIdentity → 응답 매핑(컨트롤러가 도메인 구조를 직접 재조립하지 않도록 DTO가 책임진다). */
   static from(identity: AuthIdentity): LoginResponse {
     return {
       id: identity.id,
-      teamId: identity.teamId,
-      roleId: identity.roleId,
+      // DTO는 `| null` 대신 optional — 미배정(null)은 필드 생략으로 표현한다(orval 호환).
+      teamId: identity.teamId ?? undefined,
+      roleId: identity.roleId ?? undefined,
     };
   }
 }
