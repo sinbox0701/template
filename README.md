@@ -43,7 +43,8 @@
 
 - **도메인 비종속 + 레퍼런스 1개** — 엔진/골격을 제공하고, `identity`(auth+User/Team/Role)를 "정석 구현 예시"로 둔다. 새 도메인은 이걸 복제·변형한다.
 - **타입 안전 설정** — 환경변수는 zod 스키마로 부팅 시 검증. 빈 문자열은 "누락"으로 취급. prod/stage는 약한 시크릿·디버그 노출을 부팅 거부.
-- **default-deny 접근제어** — 역할(Role) capability RBAC + 소속팀 소유권 ABAC, 3-tier.
+- **default-deny 접근제어 — statement 정책 엔진(정책=데이터)** — v1의 하드코딩 역할×액션 매트릭스를 AWS IAM 컨셉(effect/actions/resources/condition, deny-override, 천장=permission boundary)의 statement 문서로 세대 교체. 권한 변경(위임·회수·확장)이 배포 없이 부착 데이터로 가능하고, 전역 bypass(SUPER)는 폐지(전권도 정책 문서). 판정은 DB/Redis 무의존 **순수 함수 evaluate**(2관문: `천장 ∩ (역할∪개인)`) — 가드(실물 미로드)와 서비스(실물 속성)가 같은 판정기를 부르는 **2-pass 계약**을 allow-관대/deny-보수 비대칭과 3값 condition으로 sound하게 유지. "조건부 문서가 무제한 권한이 되는" 오용은 레지스트리(append-only)·컴파일 타임 불변식·zod 저장 관문이 구조적으로 차단. 목록 인가는 정책을 집합 대수로 컴파일해 WHERE로 주입.
+- **세션 원장(감사 축)** — Redis 기반 RT rotation·재사용 탐지·epoch 위에 `user_sessions` DB 원장을 얹었다("판정은 Redis, 원장은 감사"). 로그인 원장 기록 실패는 발급 family를 되물리는 보상 처리(고아 세션 차단), 원장의 AT jti로 기기별 강제 로그아웃, RT는 sha256 해시만 저장.
 - **3경로 쿼리 전략** — 쓰기/단건은 MikroORM, 복잡 조회는 Kysely, 도메인 간 읽기는 ReadService.
 - **기계 강제 컨벤션** — 레이어 경계·마이그레이션 드리프트·lint/format을 사람이 아니라 CI/훅이 막는다.
 - **컨벤션 룰 레지스트리 + guards MCP 서버** — 규범 조항을 산문이 아니라 데이터(`docs/convention/rules.yml`, 룰마다 강제 수단 선언)로 두고, 검증기(depcruise·드리프트 가드)와 함께 MCP 도구로 노출한다(`scripts/mcp/server.mjs`, read-only). AI 리뷰어가 컨벤션을 추측하지 않고 룰 ID로 인용하며, 레지스트리↔설정 드리프트는 `pnpm rules:check`가 막는다.
@@ -189,7 +190,7 @@ modules/identity/
 ├── repository/                 # 데이터 접근 계층
 ├── entity/                     # MikroORM 엔티티 (User/Team/Role)
 ├── dto/                        # Request/Response DTO
-├── access/                     # Tier1 매트릭스 + Tier2 ResourcePolicy
+├── access/                     # statement 판정 배선 (DB source·team→role 해소·캐시 버전 스토어)
 ├── enum/                       # enum, 상수
 └── exception/                  # 도메인 예외 팩토리
 ```
@@ -259,18 +260,18 @@ sequenceDiagram
 - `RESPONSE_DEBUG_DETAIL=true`(dev 전용)면 에러에 `debugDetail`(stack·path·body)이 붙는다. prod/stage는 시크릿 하드닝 게이트가 이 옵션을 부팅 거부한다.
 - 응답 envelope는 인터셉터/필터가 자동 처리하므로 컨트롤러는 `R.*`만 반환하면 된다. 상세: [12-observability](docs/convention/12-observability.md).
 
-### 접근제어 — RBAC + ABAC (default-deny, 3-tier)
+### 접근제어 — statement 정책 엔진 (default-deny, 정책 부착 기반)
 
-| Tier       | 위치                                              | 질문                                                   | 실패 |
-| ---------- | ------------------------------------------------- | ------------------------------------------------------ | ---- |
-| **0 인증** | `AuthGuard`                                       | 토큰 유효 + 강제로그아웃 안 됨? (jti+blocklist)        | 401  |
-| **1 RBAC** | `PolicyGuard` + `@Requires(action, resourceType)` | 이 주체의 **역할(Role)**이 이 리소스 타입에 이 액션을? | 403  |
-| **2 ABAC** | `ResourcePolicy<TEntity>` (service)               | 이 리소스가 actor의 **소속팀** 것이고 권한 있나?       | 403  |
+| Tier            | 위치                                    | 질문                                                    | 실패 |
+| --------------- | --------------------------------------- | ------------------------------------------------------- | ---- |
+| **0 인증**      | `AuthGuard`                             | 토큰 유효 + 강제로그아웃 안 됨? (jti+blocklist+epoch)   | 401  |
+| **1 판정(1차)** | `PolicyGuard` + `@Requires(actionCode)` | 부착된 정책 문서가 이 액션을 kind 단위로 허용하나?      | 403  |
+| **2 판정(2차)** | service (실물 속성 확정 대조)           | 이 **특정 리소스**의 속성(소유팀 등)까지 대조해도 허용? | 403  |
 
-- 엔진은 `src/lib/access-control/`(도메인 비종속), **레퍼런스 구현은 `src/modules/identity/access/`**.
-- **default-deny**: 보호 라우트는 `@Requires` 또는 `@Public()`이 **반드시** 있어야 한다. `SUPER`(globalRoles)는 전체 bypass.
-- 두 "역할"을 구분: **Role**(capability, 매트릭스 키) vs **TeamPosition**(LEADER/MEMBER, 소유권 정제).
-- ⚠️ 신뢰 경계: 토큰 발급자는 `teams`/`globalRoles`/`role`을 **DB 기준으로만** 채운다(클라 입력 신뢰 금지).
+- 엔진은 `src/lib/access-control/`(도메인 비종속 — 순수 함수 `evaluate`), **레퍼런스 구현은 `src/modules/identity/`**(정책 CRUD/부착 + 판정 배선).
+- **판정 공식**: `천장(팀 부착) ∩ (역할 부착 ∪ 개인 부착)` — 관문마다 deny-override + explicit-allow. 천장은 permission boundary(팀 범위 상한).
+- **default-deny**: 보호 라우트는 `@Requires` 또는 `@Public()`이 **반드시** 있어야 한다. **전역 bypass 없음** — 전권도 정책 문서(`super_admin`).
+- ⚠️ 신뢰 경계: 토큰 발급자는 판정 재료 클레임(`teamId`/`roleId`)을 **DB 기준으로만** 채운다(클라 입력 신뢰 금지).
 
 상세·보안 주의사항: [05-access-control](docs/convention/05-access-control.md).
 
@@ -288,15 +289,15 @@ sequenceDiagram
 
 ## 레퍼런스 모듈: `auth` + `identity`
 
-새 도메인의 본보기. 실제 동작하는 RBAC+ABAC 인증 시스템이다.
+새 도메인의 본보기. 실제 동작하는 statement 정책 엔진 기반 인증/인가 시스템이다.
 
 ### `modules/auth/` — 인증(토큰/세션)
 
-| 엔드포인트           | 접근      | 동작                                                                       |
-| -------------------- | --------- | -------------------------------------------------------------------------- |
-| `POST /auth/login`   | `@Public` | 자격증명 검증(argon2id) → AT/RT 발급, httpOnly 쿠키 set. 레이트리밋 5/분   |
-| `POST /auth/refresh` | `@Public` | RT 쿠키 검증 → rotation(새 AT/RT). **재사용 탐지 시 family 전체 폐기**     |
-| `POST /auth/logout`  | `@Public` | AT의 `jti`를 blocklist 등록(`blocked:{jti}`) + RT family 폐기 + 쿠키 clear |
+| 엔드포인트           | 접근      | 동작                                                                                                        |
+| -------------------- | --------- | ----------------------------------------------------------------------------------------------------------- |
+| `POST /auth/login`   | `@Public` | 자격증명 검증(argon2id) → AT/RT 발급 + **세션 원장 기록**(실패 시 보상), httpOnly 쿠키 set. 레이트리밋 5/분 |
+| `POST /auth/refresh` | `@Public` | RT 쿠키 검증 → rotation(새 AT/RT). **재사용 탐지 시 family 전체 폐기**                                      |
+| `POST /auth/logout`  | `@Public` | AT의 `jti`를 blocklist 등록(`blocked:{jti}`) + RT family 폐기 + **원장 마감** + 쿠키 clear                  |
 
 - 토큰: AT(`typ:'access'`) 15m HS256 + RT(`typ:'refresh'`) 7d. **분리 시크릿** + AuthGuard가 `typ`을 검증해 RT를 access로 오용 불가. Redis family rotation.
 - 강제 로그아웃 blocklist(`blocked:{jti}`) — AuthGuard가 매 요청 확인(Tier0). Redis 장애 시 fail-open(AT 단기 가정).
@@ -304,18 +305,21 @@ sequenceDiagram
 - **CSRF**: 상태변경 요청(POST/PUT/PATCH/DELETE)의 `Origin`을 CORS allowlist와 대조(`bootstrap.ts`). 토큰은 httpOnly 쿠키로만 전달.
 - **DIP**: `UserCredentialPort`를 정의하고 User 엔티티는 모른다 → identity가 어댑터로 구현(모듈 결합 회피).
 
-### `modules/identity/` — User / Team / Role (한 bounded context)
+### `modules/identity/` — User / Team / Role + 정책 / 부착 / 세션 원장 (한 bounded context)
 
-| 개념     | 역할                                                                          |
-| -------- | ----------------------------------------------------------------------------- |
-| **Role** | capability 그룹(예: `RED`=관리, `BLUE`=읽기). Tier1 매트릭스 키. CRUD(SUPER). |
-| **Team** | 소속팀(자원 소유 단위). Tier2 ABAC의 소유 기준. Role 1개에 속함.              |
-| **User** | 소속팀 1개 + 직위(`TeamPosition`: LEADER/MEMBER) + `globalRoles`(SUPER 등).   |
+| 개념                 | 역할                                                                                        |
+| -------------------- | ------------------------------------------------------------------------------------------- |
+| **Role**             | 역할(권한군, 예: `RED`/`BLUE`). 정책 부착 대상(역할 기본 부여 축).                          |
+| **Team**             | 소속팀(자원 소유 단위 + **천장 부착 대상** — permission boundary). Role 1개에 속함.         |
+| **User**             | 소속팀 1개 + 직위(`TeamPosition` — 조직 메타데이터). 개인 정책 부착 대상(팀장 위임의 단위). |
+| **Policy**           | statement 문서 저장 단위(jsonb, zod 저장 관문). builtin은 `builtin_key` 불변 식별자.        |
+| **PolicyAttachment** | 부여의 유일한 쓰기 지점 — principal 3축(team/role/user) 폴리모픽. 회수=detached(이력 보존). |
+| **UserSession**      | 세션 원장(감사 축) — RT sha256 해시·AT jti·기기/IP. 판정은 Redis, 원장은 감사.              |
 
-- **Tier1 매트릭스**(`access/identity-access.matrix.ts`): `RED → user:manage`, `BLUE → user:read`. 키는 대문자 정규화.
-- **Tier2 정책**(`access/user.resource-policy.ts`): READ=같은 팀 / CREATE=대상 팀 팀장 / UPDATE=팀장 또는 본인 / DELETE=팀장(본인 제외) / 직위 변경=팀장(본인 제외, self-escalation 차단).
-- 목록은 소속팀으로 스코프, cross-team 단건 조회는 403(기본; 존재 민감 리소스는 404 마스킹 옵션).
-- 테이블: `users`/`teams`/`roles` (예약어 회피 복수형), `email`/`name` **partial unique**(soft-delete 후 재사용 허용).
+- **판정 배선**(`access/`): `DbPolicyDocumentSource`(유효 문서 수집) → `CachedPolicyDocumentSource`(천장·역할만 캐시, 버전 카운터+TTL — 개인 부여는 live) → `StatementAccessPolicyProvider`.
+- **2차 판정 레퍼런스**: 계정 CRUD·부착·세션 API가 대상 실물 속성(`target.team_id`/`target.user_id`)으로 확정 대조 — 조건부 위임("자기 팀원만")이 관대 발동으로 새지 않게 하는 백스톱.
+- 목록은 인가 스코프를 WHERE로 주입(`ListTeamScopeResolver`), cross-team 단건 조회는 404 마스킹(enumeration 차단).
+- 테이블: `users`/`teams`/`roles`/`policies`/`policy_attachments`/`user_sessions`, unique는 **partial index**(soft-delete 후 재사용 허용, 활성 부착 중복 차단, family 활성 유일).
 
 ---
 
@@ -329,8 +333,8 @@ sequenceDiagram
 4. **DTO** (`dto/`) — 행위별 bundled `*.dto.ts`(Request+Response 한 파일). 클래스명 `행위+대상+Request/Response`, 필드는 JSDoc `@example` + class-validator. union 대신 enum, nullable은 `?:`.
 5. **Exception** (`exception/`) — 인라인 `throw` 금지. `src/common/exceptions/http.exception.ts` 기반 팩토리 상수(`XXX_EXCEPTIONS.NOT_FOUND()`). 안정적 `code` 문자열을 정한다.
 6. **Service** (`service/`) — 유스케이스 진입점·트랜잭션 경계. **Tier2 접근제어**(`loadAndAuthorize`/`authorize`) 호출. 쓰기 후 필요한 비동기 연계는 이벤트로 emit. 추적 식별자 포함 `FrameworkLogger`.
-7. **접근제어** (`access/`) — Tier1 역할×액션 **매트릭스**(`*.matrix.ts`) + Tier2 `**ResourcePolicy`\*_(`_.resource-policy.ts`, 소속팀 소유권). 둘을 `ACCESS_POLICY_PROVIDER` 토큰에 바인딩. enum 이름은 전역 유일.
-8. **Controller** (`controller/`) — 라우팅 + DTO 바인딩만. 보호 라우트마다 `@Requires(Action.X, '<resourceType>')` **또는** `@Public()`(없으면 default-deny 403). 응답은 `R.`\* envelope. 메서드 JSDoc 첫 줄 = orval 함수 설명.
+7. **접근제어** — 액션 코드를 `action.codes.ts` 레지스트리에 **추가**(append-only, 영역=리소스 kind) + 팀 소유 리소스면 `StatementResourcePolicy` 구현(`*.resource-policy.ts` — kind 명명·소유팀 추출) + 목록 스코프(`ListTeamScopeResolver`)를 repository WHERE에 반영. 판정 provider는 identity가 `ACCESS_POLICY_PROVIDER`로 이미 바인딩한다.
+8. **Controller** (`controller/`) — 라우팅 + DTO 바인딩만. 보호 라우트마다 `@Requires('<영역>:<동사>')` **또는** `@Public()`(없으면 default-deny 403). 응답은 `R.`\* envelope. 메서드 JSDoc 첫 줄 = orval 함수 설명.
 9. **모듈 등록** — `<domain>.module.ts` 작성 후 `src/app.module.ts`에 등록. 동기 의존은 imports/exports, 비동기는 이벤트([02-module-rules](docs/convention/02-module-rules.md)).
 10. **마이그레이션** — 로컬은 엔티티 수정 → auto-sync. PR 전 `pnpm migration:create` → SQL 검수 → `pnpm migration:verify`. (엔티티만 바꾸고 마이그레이션 누락 시 CI 차단)
 11. **검증** — `pnpm typecheck && pnpm lint:check && pnpm dep:check && pnpm test`. 테스트는 [08-testing](docs/convention/08-testing.md)(unit/integration/e2e).

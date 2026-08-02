@@ -22,7 +22,7 @@ tools: Read, Glob, Grep, Bash, mcp__guards__list_rules, mcp__guards__get_rule, m
 
 - **예외**: 인라인 `throw new HttpException/Error` 금지, `exception/` 팩토리 상수 사용 (CLAUDE.md #3, 04).
 - **로깅**: `console.*` 금지, `FrameworkLogger` + 추적 식별자 (12, 06).
-- **접근제어**: 보호 라우트에 `@Requires`/`@Public` (default-deny), 인스턴스 라우트는 service에서 `ResourcePolicy.authorize`/`loadAndAuthorize` 호출했는가. JWT claim 신뢰 경계 (05).
+- **접근제어**: 보호 라우트에 `@Requires(actionCode)`/`@Public` (default-deny), 인스턴스 라우트는 service에서 2차 판정(`StatementResourcePolicy`/`loadAndAuthorize`/provider.check+target) 호출했는가. 조건 대조 재료의 없음은 `?? null`인가. JWT claim 신뢰 경계 (05).
 - **레이어 책임**: Controller 비즈니스 로직 없음·`R.*` 응답, Service orchestration, Repository 타 도메인 직접 주입 금지, Entity 캡슐화 (04).
 - **모듈 경계**: 타 도메인 repository/entity 직접 import 금지(이벤트/ReadService) (02, 10).
 - **MikroORM**: 데코레이터 `/legacy` 경로, 습관적 unwrap/반복 load 금지 (CLAUDE.md #2, 10).

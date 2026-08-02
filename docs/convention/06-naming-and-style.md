@@ -192,9 +192,9 @@ export class GetUserListRequest extends IntersectionType(OffsetPageQuery, Keywor
 
 ## 접근 제어
 
-- 접근 제어는 `src/lib/access-control/`의 `@Requires(action, resourceType)` 데코레이터와 `PolicyGuard`(Tier1), `ResourcePolicy`(Tier2)를 사용한다.
+- 접근 제어는 `src/lib/access-control/`의 `@Requires(actionCode)` 데코레이터와 `PolicyGuard`(Tier1 1차 판정), service 2차 판정(`StatementResourcePolicy`/provider.check)을 사용한다.
 - 액션은 `Action` enum(`create` / `read` / `update` / `delete` / `manage`)으로 정의하며, 도메인 특화 액션은 `ActionLike`(문자열)로 확장한다.
-- 전역 역할은 `GlobalRole` enum(`SUPER`)을 사용한다. 팀 내 직위는 도메인에서 문자열(`TeamMembership.role`)로 정의한다.
+- 전역 bypass 역할은 없다 — 전권도 정책 문서(`super_admin`)로 표현한다. 팀 내 직위(`TeamPosition`)는 조직 메타데이터일 뿐 판정 재료가 아니다.
 - 상세 규칙은 `05-access-control.md`를 참조한다.
 
 ## import 규칙
@@ -233,11 +233,15 @@ export function formatDateRange(start: Date, end: Date): string {
 }
 
 // DO: 의존성 필요 + 독립 책임 → 별도 provider
-// user.resource-policy.ts
+// project.resource-policy.ts
 @Injectable()
-class UserResourcePolicy extends ResourcePolicy<User> {
-  canUpdate(actor: AuthSubject, resource: User): boolean {
-    return this.isTeamOwner(actor, resource) || this.isSelf(actor, resource);
+class ProjectResourcePolicy extends StatementResourcePolicy<Project> {
+  readonly resourceKind = 'project';
+  ownerTeamIdOf(project: Project): number {
+    return project.ownerTeamId;
+  }
+  idOf(project: Project): number {
+    return project.id;
   }
 }
 ```

@@ -77,7 +77,7 @@ GET    /roles          역할 목록
 | 204 No Content   | 삭제 등 본문 없는 성공                                                           |
 | 400 Bad Request  | DTO 검증 실패 (class-validator)                                                  |
 | 401 Unauthorized | 인증 누락/실패 (AuthGuard)                                                       |
-| 403 Forbidden    | 인증됐으나 권한 부족 (PolicyGuard/`@Requires` 또는 ResourcePolicy)               |
+| 403 Forbidden    | 인증됐으나 권한 부족 (PolicyGuard/`@Requires` 1차 판정 또는 service 2차 판정)    |
 | 404 Not Found    | 리소스 없음 — service의 `getBy...`가 예외 팩토리로 변환                          |
 | 409 Conflict     | 상태 충돌 (중복 생성, 잘못된 상태전이)                                           |
 
@@ -160,7 +160,7 @@ URL·DTO·상태코드를 **개발자가 코딩 중에 즉흥으로 정하지 �
 2. 행위에 맞는 HTTP 메서드·상태코드를 고른다 (4번 표).
 3. 컬렉션이면 베이스 쿼리 DTO를 조합한다 (5번).
 4. DTO 클래스명(`행위+대상+Request/Response`)·필드 enum·nullable 규칙을 [07](06-naming-and-style.md)대로.
-5. `@Requires(action, resourceType)` 또는 `@Public()`으로 접근제어를 건다(default-deny). 소유권은 service의 `ResourcePolicy` ([06](05-access-control.md)).
+5. `@Requires(actionCode)` 또는 `@Public()`으로 접근제어를 건다(default-deny). 인스턴스 판정은 service의 2차(`StatementResourcePolicy`/provider.check) ([06](05-access-control.md)).
 6. 컨트롤러 메서드·DTO 필드에 JSDoc(summary·`@example`)을 단다 (6번).
 7. 응답은 `R.*` envelope, 예외는 도메인 팩토리 상수.
 8. `/review`로 위반을 점검한다.

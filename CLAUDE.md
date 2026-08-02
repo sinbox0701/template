@@ -17,21 +17,21 @@
 
 코드를 작성/수정할 때 반드시 `docs/convention/` 문서를 따른다. 작업 범위에 해당하는 문서를 먼저 읽는다.
 
-| 문서                         | 핵심                                                                                        |
-| ---------------------------- | ------------------------------------------------------------------------------------------- |
-| `00-project-setup.md`        | 기술 스택, ESLint/CI/Hook 설정                                                              |
-| `01-project-structure.md`    | 도메인 우선 배치, `src/` 구조                                                               |
-| `02-module-rules.md`         | 동기=imports/exports, 비동기=이벤트                                                         |
-| `03-module-patterns.md`      | Compact Feature / Role-Folder / Domain-Driven                                               |
-| `04-layer-responsibility.md` | Controller→Service→Repository→Entity 책임, MikroORM 관계                                    |
-| `05-access-control.md`       | 팀 스코프 RBAC + 소유권 ABAC, default-deny, 3-tier (`@Requires`/PolicyGuard/ResourcePolicy) |
-| `06-naming-and-style.md`     | 네이밍, DTO 명명, 메서드명 규칙                                                             |
-| `07-env-setup.md`            | zod typed config, `.env`/`.env.test`, Docker                                                |
-| `08-testing.md`              | 단위/통합/e2e 패턴, metadata 기반 `truncateAll`                                             |
-| `09-deployment.md`           | 환경 구분, 마이그레이션 관리, Baseline 전진/squash                                          |
-| `10-query-strategy.md`       | 3경로 쿼리 규칙, Load Strategy, 인덱스 원칙                                                 |
-| `11-api-design.md`           | REST URL/리소스 규칙, HTTP 메서드·상태코드, 설계 가드레일                                   |
-| `12-observability.md`        | 로깅/트레이싱(OTel)/요청 컨텍스트/전역 에러·응답 파이프라인                                 |
+| 문서                         | 핵심                                                                    |
+| ---------------------------- | ----------------------------------------------------------------------- |
+| `00-project-setup.md`        | 기술 스택, ESLint/CI/Hook 설정                                          |
+| `01-project-structure.md`    | 도메인 우선 배치, `src/` 구조                                           |
+| `02-module-rules.md`         | 동기=imports/exports, 비동기=이벤트                                     |
+| `03-module-patterns.md`      | Compact Feature / Role-Folder / Domain-Driven                           |
+| `04-layer-responsibility.md` | Controller→Service→Repository→Entity 책임, MikroORM 관계                |
+| `05-access-control.md`       | statement 정책 엔진(정책 부착 기반), default-deny, 2관문+2-pass, 3-tier |
+| `06-naming-and-style.md`     | 네이밍, DTO 명명, 메서드명 규칙                                         |
+| `07-env-setup.md`            | zod typed config, `.env`/`.env.test`, Docker                            |
+| `08-testing.md`              | 단위/통합/e2e 패턴, metadata 기반 `truncateAll`                         |
+| `09-deployment.md`           | 환경 구분, 마이그레이션 관리, Baseline 전진/squash                      |
+| `10-query-strategy.md`       | 3경로 쿼리 규칙, Load Strategy, 인덱스 원칙                             |
+| `11-api-design.md`           | REST URL/리소스 규칙, HTTP 메서드·상태코드, 설계 가드레일               |
+| `12-observability.md`        | 로깅/트레이싱(OTel)/요청 컨텍스트/전역 에러·응답 파이프라인             |
 
 ## 핵심 원칙 (DO/DON'T)
 
@@ -67,22 +67,23 @@ throw NOTE_EXCEPTIONS.NOT_FOUND();
 - `console.log`/`console.error`를 쓰지 않는다. `FrameworkLogger`(`src/core/logger/`)를 사용한다.
 - 로그에 추적 가능한 식별자(id 등)를 포함한다.
 
-### 5. 접근제어 — 역할 capability RBAC + 소속팀 소유권 ABAC (default-deny)
+### 5. 접근제어 — statement 정책 엔진 (정책 부착 기반, default-deny)
 
 ```typescript
 // 실제 예: src/modules/identity/controller/user.controller.ts
-import { Requires, Action, CurrentUser, AuthSubject } from '@/lib/access-control';
+import { Requires, CurrentUser, AuthSubject, toPolicyActor } from '@/lib/access-control';
 
-@Requires(Action.UPDATE, 'user') // Tier1: 역할(Role) capability (없으면 default-deny로 거부)
+@Requires('user:manage') // Tier1: 1차 판정 — kind는 액션 영역(user)에서 유도 (없으면 default-deny로 거부)
 @Patch(':id')
 update(@CurrentUser() actor: AuthSubject, @Param('id') id: number, @Body() body: UpdateUserRequest) {
-  return this.service.updateUser(actor, id, body); // Tier2: service에서 loadAndAuthorize/authorize
+  return this.service.updateUser(toPolicyActor(actor), id, body); // Tier2: service에서 실물 속성으로 2차 판정
 }
 ```
 
-- 보호 라우트는 `@Requires` 또는 `@Public()`이 **반드시** 있어야 한다(default-deny). 인증만으론 통과 못 함.
-- Tier0 인증(`AuthGuard`+blocklist) → Tier1 RBAC(`PolicyGuard`, 역할 capability) → Tier2 ABAC(`ResourcePolicy`, 소속팀 소유). 상세: `05-access-control.md`.
-- 엔진 + **`identity` 레퍼런스 구현**(역할×액션 매트릭스·`UserResourcePolicy`·로그인/토큰)을 제공. 새 도메인은 자신의 매트릭스·정책을 만들어 `ACCESS_POLICY_PROVIDER`에 바인딩한다.
+- 보호 라우트는 `@Requires(actionCode)` 또는 `@Public()`이 **반드시** 있어야 한다(default-deny). 인증만으론 통과 못 함.
+- 판정 공식: `천장(팀 부착) ∩ (역할 부착 ∪ 개인 부착)`, 관문마다 deny-override + explicit-allow. Tier0 인증(`AuthGuard`+blocklist) → Tier1 1차 판정(`PolicyGuard`, kind 단위) → Tier2 2차 판정(service, 실물 속성). 상세: `05-access-control.md`.
+- **전역 bypass 없음** — 전권도 정책 문서(`super_admin`)다. 액션 코드는 `action.codes.ts` 레지스트리(append-only)에 등록된 것만. 조건부 문서는 `ACTION_CONDITION_KEYS` 저장 관문이 오용을 400으로 거부.
+- 엔진 + **`identity` 레퍼런스 구현**(정책 CRUD/부착·statement 판정 배선·세션 원장·로그인/토큰)을 제공. 새 도메인은 액션 코드 등록 + `StatementResourcePolicy` 구현 + 목록 스코프 반영만 하면 된다.
 
 ### 6. 3경로 쿼리 전략
 

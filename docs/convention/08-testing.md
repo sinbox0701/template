@@ -247,7 +247,7 @@ describe('NoteService (Integration)', () => {
 
 ### 경량 패턴 (기본)
 
-개별 Controller + mock Service를 등록하고, `TestAuthGuard`로 인증을 시뮬레이션한다. 기본 `TestAuthGuard`(`tests/_utils/testing-modules/test-auth.guard.ts`)는 항상 통과시키며 `request.user = { id: 1, jti: 'test', globalRoles: [GlobalRole.SUPER], teams: [] }`를 주입한다. `GlobalRole.SUPER`이므로 `PolicyGuard`(Tier1)도 bypass된다. 특정 팀 역할을 검증해야 하면 테스트에서 직접 `AuthSubject`를 구성하거나 별도 가드를 정의한다.
+개별 Controller + mock Service를 등록하고, `TestAuthGuard`로 인증을 시뮬레이션한다. 기본 `TestAuthGuard`(`tests/_utils/testing-modules/test-auth.guard.ts`)는 인증(Tier0)만 통과시킨다 — **statement 모델에는 전역 bypass가 없으므로 Tier1(PolicyGuard)은 bypass되지 않는다**. 인가까지 통과해야 하는 테스트는 인메모리 정책 소스(`InMemoryPolicyDocumentSource` + `StatementAccessPolicyProvider`)를 `ACCESS_POLICY_PROVIDER`로 등록하고 필요한 문서를 부착한다(전권이 필요하면 `*` × `res:*` 문서). 레퍼런스: `tests/e2e/identity/users.e2e-spec.ts`.
 
 ```typescript
 import { TestAuthGuard } from '@test-utils/testing-modules/test-auth.guard';
@@ -289,12 +289,12 @@ await request(app.getHttpServer()).post('/admin/notes').send({ title: '제목', 
 ```typescript
 // ❌ 하드코딩
 expect(note.status).toBe('DONE');
-expect(actor.globalRoles[0]).toBe('SUPER');
+expect(session.revokeReason).toBe('reuse_detected');
 
 // ✅ enum import
-import { GlobalRole } from '@/lib/access-control';
+import { SessionRevokeReason } from '@/modules/auth/session-ledger.port';
 expect(note.status).toBe(NoteStatus.DONE);
-expect(actor.globalRoles).toContain(GlobalRole.SUPER);
+expect(session.revokeReason).toBe(SessionRevokeReason.REUSE_DETECTED);
 ```
 
 ### 테스트 설명 언어

@@ -1,228 +1,242 @@
-# 접근제어 (RBAC + ABAC)
+# 접근제어 (Statement 엔진 — 정책 부착 기반)
 
-> **상태: 구현됨.** 엔진은 `src/lib/access-control/`, **레퍼런스 구현은 `src/modules/identity/`**(User / Team / Role)
-> 와 `src/modules/auth/`(로그인·토큰)다. 이 문서의 코드 예시는 전부 실제 구현을 가리킨다.
+> **상태: 구현됨.** 엔진은 `src/lib/access-control/`, **레퍼런스 구현은 `src/modules/identity/`**
+> (User / Team / Role + 정책 policy / 부착 attachment / 세션 원장)과 `src/modules/auth/`(로그인·토큰)다.
+> 이 문서의 코드 예시는 전부 실제 구현을 가리킨다.
 
-backend-template는 **역할(Role) 기반 capability(RBAC) + 소속팀 소유권(ABAC)**을 default-deny로 제공한다.
-AWS IAM과 유사하게 "어떤 역할이 어떤 리소스에 어떤 액션을 할 수 있는가"를 명시 선언해야 통과한다.
-엔진(데코레이터/가드/베이스/평가기)은 도메인 비종속이고, **역할×액션 매트릭스·소유권 정책·토큰 발급은 도메인**이
-구현한다 — `identity` 모듈이 그 레퍼런스다.
+backend-template는 **AWS IAM 스타일 statement 판정**을 default-deny로 제공한다.
+권한은 역할×액션 매트릭스가 아니라 **정책 문서(statement 배열)를 주체에 부착**해서 표현한다 —
+"어떤 문서가 어디에 붙었는가"가 권한의 전부이고, 어떤 문장도 발동하지 않으면 거부다.
+(v1 매트릭스 RBAC에서의 전환 근거는 [부록: v1 → v2](#부록-v1-매트릭스--v2-statement) 참조.)
 
 ## AI Quick Reference
 
-- **default-deny**: 보호 라우트는 `@Requires(action, resourceType)` 또는 `@Public()`이 **없으면 거부**. 인증만으로 통과하지 않는다.
-- **3-tier**: Tier0 인증(`AuthGuard`+blocklist) → Tier1 RBAC(`PolicyGuard`+`@Requires`, DB 안 침) → Tier2 ABAC(`ResourcePolicy`, 엔티티 소유권).
-- **Tier1 = 역할 capability** — 주체의 **역할(Role) 이름**(예: `RED`/`BLUE`)을 키로 역할×액션 매트릭스를 본다. teamId·DB 불필요.
-- **Tier2 = 소속팀 소유권 + 직위** — 엔티티 로드 후 service에서 `policy.authorize(actor, action, entity)`/`loadAndAuthorize(...)`. 소속팀(Team) 소유 + 직위(LEADER/MEMBER) 판정.
-- **두 개의 "역할"을 구분**: ① **Role**(capability, Red/Blue) = Tier1 매트릭스 키. ② **TeamPosition**(LEADER/MEMBER) = 팀 내 직위, Tier2 소유권 정제용. JWT에서 전자는 `role` 클레임, 후자는 `teams[].role` 슬롯에 실린다.
-- **`SUPER`(globalRoles)는 전체 bypass** (IAM root) — Tier1·Tier2 모두 즉시 통과.
-- 액션: `create / read / update / delete / manage(=*)` + 커스텀 문자열(`order:cancel`).
+- **default-deny**: 보호 라우트는 `@Requires(actionCode)` 또는 `@Public()`이 **없으면 거부**. 인증만으로 통과하지 않는다.
+- **3-tier**: Tier0 인증(`AuthGuard`+blocklist) → Tier1 1차 판정(`PolicyGuard`, kind 단위 — 실물 리소스를 로드하지 않음) → Tier2 2차 판정(service에서 실물 속성으로 — `StatementResourcePolicy`/`loadAndAuthorize` 또는 provider.check 직접 호출).
+- **판정 공식**: `최종 권한 = 천장(팀 부착) ∩ (역할 부착 ∪ 개인 부착)`. 각 관문에서 **deny > allow > 아무것도 없으면 거부**.
+- **천장 = permission boundary**: 소속팀에 부착된 문서가 그 팀 구성원의 **활동범위 상한**이다. 부여가 아무리 넓어도 천장 밖 권한은 성립하지 않는다(no-ceiling 거부).
+- **부착 3축(principal)**: `team`(천장) / `role`(역할 기본 — Red/Blue 등 권한군) / `user`(개인 부여 — 팀장 위임의 단위). 부착/회수 행위 자체도 **축별 액션**(`{team,role,user}:attach/detach_policy`)으로 판정한다 — 개인 위임 권한이 천장 부착으로 번지지 않게 코드를 분리한다.
+- **전역 bypass 없음**: 관리자 전권도 정책이다 — builtin `Super Admin`(`*` × `res:*`)을 **관리 팀 소속** 주체에 부착하는 운영 관례로 표현(무소속 주체는 천장 관문에서 거부되기 때문). 구 `GlobalRole.SUPER`는 폐지됐다.
+- **액션 코드**: `영역:동사`(예: `project:read`, `user:manage`) — `action.codes.ts` 레지스트리에 등록된 것만 사용 가능. **추가만 허용, rename·삭제 금지**(저장된 문서에 문자열로 박힘). **영역 = 리소스 종류**(`RESOURCE_KINDS`)라 `@Requires`가 kind를 유도한다 — 도메인 이름으로 지으면 안 된다.
+- **2-pass 계약**: 같은 `check()`를 1차(가드, `res:project/*`)와 2차(service, `res:project/42` + 실물 속성)가 부른다. 조건 대조에서 `undefined` = 미로드(미결 — allow 관대/deny 보류), **`null` = 로드했는데 없음(확정 불일치)** — 2차에서 없음을 undefined로 흘리면 조건부 위임이 전면 통과하는 구멍이 된다.
 
 ## 모델 개요 (3-Tier)
 
-| Tier       | 위치                                                    | 질문                                         | DB                | 실패 |
-| ---------- | ------------------------------------------------------- | -------------------------------------------- | ----------------- | ---- |
-| **0 인증** | `AuthGuard` (`src/core/auth/`)                          | 토큰이 유효하고 강제로그아웃되지 않았나?     | Redis (blocklist) | 401  |
-| **1 RBAC** | `PolicyGuard` + `@Requires` (`src/lib/access-control/`) | 이 주체의 역할이 이 리소스 타입에 이 액션을? | 없음 (JWT claim)  | 403  |
-| **2 ABAC** | `ResourcePolicy<TEntity>` (service에서 호출)            | 이 리소스가 actor의 소속팀 것이고 권한 있나? | 엔티티 로드       | 403  |
+| Tier            | 위치                                                     | 질문                                                        | DB               | 실패 |
+| --------------- | -------------------------------------------------------- | ----------------------------------------------------------- | ---------------- | ---- |
+| **0 인증**      | `AuthGuard` (`src/core/auth/`)                           | 토큰이 유효하고 강제로그아웃되지 않았나?                    | Redis(blocklist) | 401  |
+| **1 판정(1차)** | `PolicyGuard` + `@Requires` (`src/lib/access-control/`)  | 이 주체의 부착 문서가 이 액션을 kind 단위로 허용하나?       | 문서 조회(캐시)  | 403  |
+| **2 판정(2차)** | service에서 실물 속성으로 (`StatementResourcePolicy` 등) | 이 **특정 리소스**의 속성(소유팀 등)까지 대조해도 허용하나? | 엔티티 로드      | 403  |
 
-가드 등록 순서(APP_GUARD): `ThrottlerGuard` → `AuthGuard`(인증) → `PolicyGuard`(인가). Tier2는 가드가 아니라 service 내부에서 호출한다(엔티티를 로드해야 하므로).
+가드 등록 순서(APP_GUARD): `ThrottlerGuard` → `AuthGuard`(인증) → `PolicyGuard`(1차 판정). 2차는 가드가 아니라 service 내부에서 호출한다(엔티티를 로드해야 하므로).
 
-## 인증 주체 (AuthSubject) & JWT
+## 정책 문서 (statement)
 
-`AuthGuard`가 토큰 검증 후 `request.user`에 주입한다. (엔진 타입은 `src/lib/access-control/auth-subject.type.ts`)
-
-```ts
-interface TeamMembership {
-  teamId: number;
-  role: string; // 팀 내 직위(TeamPosition: LEADER/MEMBER). Tier2 소유권 정제용
-}
-
-interface AuthSubject {
-  id: string | number; // JWT sub
-  jti: string; // 강제 로그아웃 blocklist 키
-  globalRoles: GlobalRole[]; // 플랫폼 운영 역할 (SUPER = 전체 bypass)
-  teams: TeamMembership[]; // 소속팀 + 직위
-  [key: string]: unknown; // 도메인 확장: identity는 `role: {id, name}`(capability) 클레임을 더 싣는다
-}
-```
-
-JWT 페이로드 예시(identity 발급, `token.service.ts`):
+정책 1개의 `document`에는 문장(statement)이 배열로 들어간다. 문장 = 규칙 하나.
+읽는 법: **"condition을 만족하는 경우에, resources에 대해, actions를, effect한다."**
 
 ```jsonc
 {
-  "sub": 42,
-  "jti": "abc-123",
-  "globalRoles": [],
-  "role": { "id": 3, "name": "RED" }, // ← Tier1 capability 키 (역할 = Role 엔티티)
-  "teams": [{ "teamId": 7, "role": "LEADER" }], // ← teams[].role 슬롯 = 직위(position)
-  "exp": 1717891200,
+  "statements": [
+    {
+      "effect": "allow", // allow | deny — deny는 항상 allow를 이긴다
+      "actions": ["project:read", "project:update"], // 등록된 액션 코드 | `영역:*` | `*`
+      "resources": ["res:project/*"], // res:<종류>/<번호|*> | res:*
+      "condition": { "owner_team_id": "${actor.team_id}" }, // 생략 시 무조건 발동
+    },
+  ],
 }
 ```
 
-토큰 정책(identity 구현): Access 15분 HS256(가드에서 디코드, DB 안 침) / Refresh 7일·분리 시크릿(Redis, rotation+family 재사용탐지) / 강제 로그아웃은 Redis blocklist(`blocked:{jti}`, TTL = access TTL).
+- 저장 관문은 `PolicyService`(zod `policyDocumentSchema`) 하나 — 형식 오류·미등록 액션 코드는 400.
+- **condition 키 4종(잠금)**: `owner_team_id`(리소스 소유 팀) / `owner_role_id`(소유 팀의 역할 — 엔진이 team→role 해소, 역할 공유 판정) / `target.team_id`(행위 **대상인 사람**의 소속팀 — 팀장 위임) / `target.user_id`(대상이 본인인가 — self 판정). 값 배열 = OR, 키 여럿 = AND. 치환 변수는 `${actor.user_id}`/`${actor.team_id}`/`${actor.role_id}`.
+- **조건부 부여는 2차 판정이 채우는 키만** — `ACTION_CONDITION_KEYS`(action.codes.ts) 표에 없는 조합은 저장 시 400이다. 채워지지 않는 키를 걸면 조건이 영원히 미결(관대 발동)이라 "자기 팀만"으로 의도한 문서가 **무제한 권한**이 되기 때문이다.
+- **공유는 리소스 컬럼이 아니라 부착된 정책이 결정** — 리소스 도메인은 `owner_team_id`(소유 사실)만 들고, "자기 팀만"/"역할 공유"는 정책 condition이 표현한다.
+- 작성 관례: 천장은 넓게(condition 지양 — 좁히는 건 부여 몫), 부여는 좁게(자기 팀 한정), 개인 조각은 기능 단위로 잘게, 이름은 용도가 보이게.
+- **deprecated = 일괄 회수 스위치**: 부착을 건드리지 않고 status만 꺾으면 수집에서 자동 제외된다. detach = 즉시 회수(행 보존 — 감사 이력, 재부여는 새 행).
+- builtin(설치 시드) 정책은 **`builtin_key`가 불변 식별자**다 — 시더·부트스트랩은 이름이 아니라 이 키로 조회한다(이름은 사용자가 선점할 수 있어, 이름 조회는 임의 정책을 프리셋으로 오인 부착하는 구멍이 된다).
 
-## Tier 0 — 인증 (`AuthGuard` + blocklist)
+## 인증 주체 (AuthSubject) & JWT
 
-`AuthGuard`(`src/core/auth/auth.guard.ts`)는 ① `@Public()`이면 스킵 ② `Authorization: Bearer` JWT 서명+alg 검증 ③ **`jti` 없으면 거부**(blocklist로 무효화 불가) ④ **`blocked:{jti}` Redis 조회 — 존재하면 401**(강제 로그아웃) ⑤ `AuthSubject` 주입. 토큰 발급/리프레시/blocklist 등록(로그인/로그아웃)은 `auth` 모듈이 구현한다.
+AT 클레임에는 판정 재료 2축이 실린다 — `PolicyActor`와 1:1이라 Tier1은 **주체 조회 없이** 판정한다
+(판정 문서는 소스에서 수집 — 천장·역할은 캐시, 개인 부여는 live 조회).
 
-## Tier 1 — RBAC (`@Requires` + `PolicyGuard`, DB 안 침)
+```typescript
+// src/lib/access-control/auth-subject.type.ts
+export interface AuthSubject {
+  id: string | number;
+  jti: string;
+  teamId: number | null; // 소속팀 — 천장(permission boundary) 축
+  roleId: number | null; // 역할(권한군) — 소속팀의 role
+}
+```
 
-```ts
-import { Requires, Action } from '@/lib/access-control';
+클레임 구성은 `identity/service/user-credential.adapter.ts`가, 발급은 `auth/service/token.service.ts`가
+담당한다. 직위(`TeamPosition`: LEADER/MEMBER)는 **클레임이 아니다** — 조직 메타데이터일 뿐, 팀장
+권한은 `target.team_id` 조건 정책을 부착해 표현한다(권한 변화 = 부착/회수, 재로그인 불필요).
 
-@Requires(Action.CREATE, 'user') // 이 라우트엔 (user 리소스 × create) capability가 필요
+## Tier 1 — 1차 판정 (`@Requires` + `PolicyGuard`)
+
+```typescript
+// 실제 예: src/modules/identity/controller/user.controller.ts
+@Requires('user:manage') // 액션 코드 하나 — 1차 판정 kind는 영역(user)에서 나온다
 @Post()
-create(@CurrentUser() actor: AuthSubject, @Body() body: CreateUserRequest) {}
+create(@CurrentUser() actor: AuthSubject, @Body() body: CreateUserRequest) { ... }
 ```
 
-`PolicyGuard`(`policy.guard.ts`) 판정 순서:
+- 가드는 `check(actor, action, res:<kind>/*)`로 판정한다. 실물이 없으므로 조건부 문장은
+  **관대 발동**(allow) / **보류**(deny의 콕집기·조건부)로 처리된다 — 최종 차단은 2차가 한다.
+- 판정 재료 공급: `DbPolicyDocumentSource`(유효 문서 수집 = attached + policy active)
+  → `CachedPolicyDocumentSource`(천장·역할만 캐시 — 버전 카운터(Redis) + TTL 60s, 개인 부여는 항상 live)
+  → `StatementAccessPolicyProvider`. `IdentityModule`(@Global)이 `ACCESS_POLICY_PROVIDER`로 바인딩한다.
+- 캐시 무효화: 정책 수정·폐기·삭제 / 부착·회수 시 버전 INCR — 전 인스턴스가 다음 조회에서
+  재로드(pull, 유실 없음). pub/sub(push)를 쓰지 않는 이유: 구독 단절 중 이벤트가 유실되면 stale이
+  영구화된다. Redis 장애 시 버전 소스는 **직전 성공 버전을 유지**한다 — 0을 돌려주면 캐시가 전면
+  무력화되어 장애가 DB로 전파된다(놓친 무효화는 TTL 상한이 흡수).
 
-1. `@Public()`이면 통과(인증 자체 스킵).
-2. `@Requires`가 **없으면 거부**(default-deny). 인증만으로는 통과하지 않는다.
-3. `actor.globalRoles`에 `SUPER`가 있으면 **즉시 통과**(IAM root bypass).
-4. `AccessPolicyProvider.can(actor, action, resourceType)`로 capability 판정. (주체의 역할 이름 → 매트릭스)
+## Tier 2 — 2차 판정 (실물 속성 확정 대조)
 
-Tier1은 **클래스 단위 capability**("이 등급이 user를 만들 수 있나")만 본다. "이 **특정** user가 내 소속팀인가"는 Tier2가 본다. teamId를 요청에서 뽑지 않는다.
+**소유 개념이 있는 리소스**는 도메인이 `StatementResourcePolicy<TEntity>`를 상속해 kind·소유팀 추출을
+정의하고, service가 `loadAndAuthorize`로 로드+인가를 묶는다:
 
-```ts
-// 액션(action.enum.ts). 커스텀 문자열도 허용: 'order:cancel'. MANAGE = 와일드카드(모든 액션).
-enum Action {
-  CREATE = 'create',
-  READ = 'read',
-  UPDATE = 'update',
-  DELETE = 'delete',
-  MANAGE = 'manage',
+```typescript
+// 도메인 예시 (프로젝트 도메인이 구현)
+class ProjectResourcePolicy extends StatementResourcePolicy<Project> {
+  readonly resourceKind = 'project';
+  ownerTeamIdOf(project: Project) {
+    return project.ownerTeamId;
+  } // non-null 계약 — 소유 없는 엔티티는 대상 아님
+  idOf(project: Project) {
+    return project.id;
+  }
 }
 
-// 매트릭스 평가기(access-policy.provider.ts). 주체에서 역할 키를 뽑는 RoleResolver를 도메인이 주입한다.
-interface AccessPolicyProvider {
-  can(subject: AuthSubject, action: ActionLike, resourceType: string): boolean;
-}
+// service
+const project = await loadAndAuthorize(
+  (id) => this.getProjectOrThrow(id),
+  this.policy,
+  actor,
+  'project:read',
+  id,
+  { maskNotFound: () => PROJECT_EXCEPTIONS.NOT_FOUND() }, // 403↔404 구분 제거(enumeration 오라클 차단)
+);
 ```
 
-### identity 레퍼런스 매트릭스 (`modules/identity/access/identity-access.matrix.ts`)
+- 2차는 실물 속성(`ownerTeamId` + 엔진이 해소한 `ownerRoleId`)으로 조건을 확정 대조한다.
+- **행위 대상이 사람**인 액션(계정 CRUD·권한 부착·세션 관리)은 `target: { teamId, userId }`를 넘긴다 —
+  대상 속성이 없으면(소멸 등) **`null`로 확정 표기**(`?? null`). 레퍼런스:
+  `identity/service/user.service.ts`(`authorizeOnTarget`), `identity/service/policy-attachment.service.ts`(팀장 위임 판정).
+- **404 마스킹 결정**: 순차 정수 PK이고 **존재 자체가 민감**한 리소스는 인가 실패를 404로 마스킹한다
+  (`loadAndAuthorize`의 `maskNotFound`, 또는 서비스가 직접 NOT_FOUND를 던진다 — `getUser` 레퍼런스).
+  ⚠️ **로더가 미존재에 던지는 것과 동일한 예외 팩토리**를 써야 한다 — 다른 코드를 넘기면 에러 코드로
+  존재 여부가 새어 마스킹이 무의미해진다. 존재가 민감하지 않으면 403이 진단에 낫다.
 
-매트릭스 **키 = 역할(Role) 이름**(대문자 정규화). 사용자는 소속팀 1개 → 그 팀의 역할로 capability가 전이된다.
+## 목록(list) 스코프
 
-```ts
-export const IDENTITY_ROLE_MATRIX: RoleActionMatrix = {
-  RED: { user: [Action.MANAGE] }, // 운영 역할 — user 전부 관리(CRUD)
-  BLUE: { user: [Action.READ] }, // 읽기 역할 — user 읽기만
-};
-// team / role 리소스는 어떤 역할에도 미부여 → SUPER만 통과(플랫폼 구조 관리).
-// 합성 루트(app.module)가 ACCESS_POLICY_PROVIDER에 StaticAccessPolicyProvider(매트릭스, resolveAccessRoles)를 바인딩.
-```
+목록은 행마다 판정하지 않는다 — `ListTeamScopeResolver.resolve(actor, action, kind, scopeAxis)`가
+"볼 수 있는 팀 범위"(`none | all−excluded | teams`)를 계산해 repository WHERE로 주입한다.
+스코프 대수는 `(부여 allow − 부여 deny) ∩ (천장 allow − 천장 deny)`.
 
-> 매트릭스 키는 **대문자 정규화**된다(resolver가 `role.name.toUpperCase()`). casing 불일치로 인한 조용한 default-deny를 막는다. 런타임 편집(관리자가 역할 정의)이 필요하면 `AccessPolicyProvider`를 DB 구현으로 교체한다(코드 기본 + DB 오버레이).
+**`scopeAxis`는 무엇의 팀인지를 고른다 — 목록마다 반드시 판단할 것**:
 
-> **team/role은 SUPER 전용 구조 리소스다(의도적 Tier2 부재).** 매트릭스가 `team`/`role`에 어떤 역할 capability도 안 주므로 Tier1에서 SUPER만 통과하고, SUPER는 Tier2를 bypass한다 → 그래서 `team.service`/`role.service`엔 Tier2(소유권 검증)가 없고 actor도 받지 않는다. 아래 "`:id` 라우트는 Tier2 필수" 규칙은 **역할에 부여된 팀-스코프 리소스(user 등)**에 적용된다. ⚠️ 일반 역할에 `team`/`role` capability를 부여하려면 Tier2 백스톱이 없어 cross-team 노출이 생기므로 **반드시 `ResourcePolicy`를 함께 추가**하라.
+| 축               | 쓰는 곳                                    | 목록 축이 되는 조건 키            |
+| ---------------- | ------------------------------------------ | --------------------------------- |
+| `owner` (기본값) | 프로젝트·문서 등 **소유자가 있는** 리소스  | `owner_team_id` / `owner_role_id` |
+| `target`         | 계정 목록 등 **대상이 사람 자신**인 리소스 | `target.team_id`                  |
 
-## Tier 2 — ABAC (`ResourcePolicy<TEntity>`, 소속팀 소유권)
+계정형 목록에 기본값(`owner`)을 그대로 쓰면 `target.team_id` 조건이 스코프로 환산되지 않아
+조건부 위임(팀장이 자기 팀원만)을 받은 주체에게 **전 계정이 노출**된다. 레퍼런스:
+`identity/service/user.service.ts`의 `getUserList`.
 
-Tier1은 "역할 등급이 이 리소스 타입을 다룰 수 있나"만 본다. "이 **특정 인스턴스**가 actor의 소속팀(Team) 소유인가, actor가 팀장인가, 본인인가"는 엔티티를 로드해야 알 수 있으므로 **service에서** 판정한다.
+한계(엔진이 명문화): 팀 축으로 표현할 수 없는 문장은 목록 계산에서 제외된다 —
+번호 콕집기(`res:project/7`) allow는 목록에서 안 보이고(보수 — 덜 보여주는 쪽), 콕집기 deny는
+단건(2차)이 막는다. `target.user_id`(본인 한정) 조건도 팀 축이 아니라 목록에 기여하지 않는다.
+그런 부여는 목록에 반영되지 않는다는 점을 부여 설계 때 감안한다.
 
-```ts
-// resource-policy.base.ts
-abstract class ResourcePolicy<TEntity extends TeamScoped /* { team: { id: number } } */> {
-  protected readonly ownerRole: string = 'OWNER'; // 도메인이 오버라이드
+## 관리자 전권 (구 SUPER의 대체)
 
-  abstract canCreate(actor: AuthSubject, ctx: { teamId: number }): boolean;
-  abstract canRead(actor: AuthSubject, resource: TEntity): boolean;
-  abstract canUpdate(actor: AuthSubject, resource: TEntity): boolean;
-  abstract canDelete(actor: AuthSubject, resource: TEntity): boolean;
+전역 bypass 코드는 없다. 설치 시드의 builtin `Super Admin` 정책(`*` × `res:*`)을
+**관리 팀 소속 주체**의 천장·부여에 부착하는 운영 관례로 표현한다 —
+무소속 주체는 천장 관문(no-ceiling)에서 거부되므로 관리자도 반드시 팀에 속한다.
+부착은 부트스트랩 시더 소관이다(시드 마이그레이션은 정책 문서만 넣는다 — `granted_by`가
+사용자 참조라 설치 시점에 만들 수 없다).
 
-  authorize(actor, action: ActionLike, resource): void; // CRUD 매핑 + 커스텀 액션 default-deny. SUPER bypass
-  authorizeCreate(actor, ctx: { teamId: number }): void;
-  protected isTeamMember/isTeamOwner(actor, resource): boolean;
-}
+## 세션 계층과의 관계
 
-// 로드+인가를 묶는 안전 경로(인스턴스 IDOR 방지)
-loadAndAuthorize(loader, policy, actor, action, id): Promise<TEntity>;
-```
-
-### identity 레퍼런스 정책 (`modules/identity/access/user.resource-policy.ts`)
-
-```ts
-@Injectable()
-export class UserResourcePolicy extends ResourcePolicy<User> {
-  protected override readonly ownerRole = TeamPosition.LEADER;
-
-  canCreate(actor, { teamId }) {
-    return this.membership(actor, teamId)?.role === this.ownerRole;
-  } // 대상 팀 팀장만
-  canRead(actor, user) {
-    return this.isTeamMember(actor, user);
-  } // 같은 소속팀
-  canUpdate(actor, user) {
-    return this.isTeamOwner(actor, user) || this.isSelf(actor, user);
-  } // 팀장 or 본인
-  canDelete(actor, user) {
-    return this.isTeamOwner(actor, user) && !this.isSelf(actor, user);
-  } // 팀장, 본인 제외
-  authorizeChangeRole(actor, user); // 직위 변경: 팀장만·본인 제외(self-escalation 차단)
-}
-```
-
-```ts
-// user.service.ts — 로드+인가를 loadAndAuthorize로 묶는다. user는 ID가 순차 정수라 cross-team을 404로
-// 마스킹한다(미존재와 동일 응답 → enumeration 차단). 마스킹이 불필요한 리소스는 옵션을 생략하면 403.
-async getUser(actor: AuthSubject, id: number): Promise<UserData> {
-  const user = await loadAndAuthorize((uid) => this.getUserOrThrow(uid), this.policy, actor, Action.READ, id, {
-    maskNotFound: () => USER_EXCEPTIONS.NOT_FOUND(),
-  });
-  return this.toData(user);
-}
-```
-
-> **403 vs 404**: `loadAndAuthorize`의 기본은 403(REST 관례, "권한 없음"을 명확히 전달)이다. 단 **리소스 존재 자체가 민감하고 ID가 추측 가능**(순차 정수 등)하면 403↔404 차이가 열거(enumeration) 오라클이 된다 — 이 경우 `{ maskNotFound: () => XXX_EXCEPTIONS.NOT_FOUND() }`로 read 인가 실패를 `NOT_FOUND`로 마스킹(GitHub의 private repo 방식)한다. **loader의 미존재 예외와 같은 팩토리**를 넘겨야 403/404가 구분 불가능해진다. identity `getUser`는 ID가 순차 정수라 이 마스킹을 적용한 레퍼런스다. 마스킹은 "권한없음 vs 없음"을 못 가려 DX 비용이 있으니 리소스별로 선택한다(엔진 기본은 비마스킹).
-
-목록은 service에서 actor의 소속팀(들)으로 스코프한다(SUPER는 전체) — cross-team 정보 노출 방지.
+- **정책 변경은 세션을 건드리지 않는다** — 부여 문서는 클레임이 아니라 매 요청 수집되므로,
+  detach(개인 즉시 — live 조회) / deprecated(일괄) / 캐시 무효화(천장·역할 — 버전 INCR) 3경로가
+  전부 재로그인 없이 반영된다.
+- **클레임 재료(teamId/roleId)가 바뀌거나 계정이 로그인 불가가 되면** `SESSION_REVOCATION_PORT`
+  (`revokeAllSessions` = epoch+1 + RT family 폐기 + 원장 마감)를 저장 성공 후 호출한다 —
+  레퍼런스: `user.service.ts`의 `deleteUser`.
+- 세션 원장(user_sessions)·기기별 강제 로그아웃은 감사 축이다 — 판정은 Redis(blocklist·epoch·RT store),
+  원장은 "누가 언제 어디서"의 영구 기록. 포트 계약은 `auth/session-ledger.port.ts` 참조.
 
 ## 스타터 엔진 vs 도메인 구현
 
-| 엔진 `src/lib/access-control/`                                | 도메인 레퍼런스 `src/modules/identity/`, `auth/`         |
-| ------------------------------------------------------------- | -------------------------------------------------------- |
-| `Action`/`ActionLike`, `GlobalRole`(SUPER)                    | `Role`(capability), `Team`(소유 단위), `TeamPosition`    |
-| `AuthSubject`/`TeamMembership` 타입                           | `IDENTITY_ROLE_MATRIX`(역할×액션) + `resolveAccessRoles` |
-| `@Requires`/`@Public`/`@CurrentUser`, `PolicyGuard`           | `ACCESS_POLICY_PROVIDER` 바인딩(app.module)              |
-| `AccessPolicyProvider`/`StaticAccessPolicyProvider`           | `UserResourcePolicy`(소유권 정책)                        |
-| `ResourcePolicy<TEntity>` + `TeamScoped` + `loadAndAuthorize` | 토큰 발급/refresh/blocklist(로그인·로그아웃)             |
-| `AuthGuard`(인증+blocklist)                                   | `users`/`teams` 테이블 + `team_id`/`role_id` FK          |
+| 스타터(lib) 제공                                                              | 도메인 구현                                                      |
+| ----------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| evaluate(2관문)·matchers(covers/overlaps/조건 3값)·zod 스키마·액션 레지스트리 | 도메인 액션 코드 등록(append-only)                               |
+| `PolicyGuard`/`@Requires`/`AuthSubject`/`ACCESS_POLICY_PROVIDER` 계약         | (identity가 기본 바인딩 제공 — 커스텀 도메인은 재바인딩 가능)    |
+| `StatementResourcePolicy`/`loadAndAuthorize`/`ListTeamScopeResolver`          | 리소스별 policy(kind·소유팀 추출), 목록 스코프의 repository 반영 |
+| `CachedPolicyDocumentSource`/버전 카운터 계약/`InMemoryPolicyDocumentSource`  | identity: DB source·Redis 버전 스토어·부착/회수·정책 CRUD·시드   |
 
 ## 새 엔드포인트 체크리스트
 
-1. 인증 불필요(로그인/health) → `@Public()`.
-2. 보호 라우트 → **반드시** `@Requires(Action.X, 'resourceType')`. 생략 시 default-deny로 거부.
-3. 매트릭스에 `(역할, resourceType, action)`을 등록(없으면 SUPER만 통과).
-4. 인스턴스 라우트(`:id`)는 service에서 엔티티 로드 후 `loadAndAuthorize(...)`(또는 `policy.authorize`) 호출 — IDOR 방지.
-5. 도메인 리소스가 소유 단위를 가지면 `team` 관계(`TeamScoped`)를 만족시킨다.
-
-## 현행 대비 마이그레이션 (Breaking, 옛 `@Roles` → 현재)
-
-| 이전                                   | 이후                                                            |
-| -------------------------------------- | --------------------------------------------------------------- |
-| `AuthSubject.roles: RoleCode[]` (전역) | `globalRoles[]` + `teams[{teamId, role}]` + `role`(capability)  |
-| `@Roles(RoleCode.ADMIN)`               | `@Requires(Action.UPDATE, 'resource')`                          |
-| `RolesGuard` ("역할 하나라도 일치")    | `PolicyGuard` (역할×액션 매트릭스)                              |
-| `RoleCode`(USER/ADMIN/SUPER)           | `GlobalRole`(SUPER) + `Role`(capability) + `TeamPosition`(직위) |
-| **default-allow** (@Roles 없으면 통과) | **default-deny** (@Requires/@Public 없으면 거부)                |
+1. 액션 코드가 레지스트리에 있는가? 없으면 **추가**(rename 금지 — 동결 스냅샷 테스트도 갱신).
+2. `@Requires(actionCode)` 선언 — 인자는 액션 하나뿐이다. 1차 판정 kind는 **액션 영역에서 유도**된다
+   (`user:manage` → `res:user/*`). 그래서 **액션은 도메인이 아니라 대상 기준으로 이름 짓는다** —
+   `identity:manage_user`(✗) / `user:manage`(✓). 영역이 `RESOURCE_KINDS`에 없으면 `pnpm typecheck`가 실패한다.
+3. `:id` 라우트면 service에서 2차(`loadAndAuthorize`/`StatementResourcePolicy.authorize`, 대상이
+   사람이면 provider.check + `target` 속성).
+4. 목록이면 `ListTeamScopeResolver` 스코프를 repository WHERE에 반영(scopeAxis 판단 포함).
+5. 행위 대상이 사람이면 `target.teamId ?? null` / `target.userId ?? null` — **undefined로 흘리지 말 것**.
+6. 팀 소유 리소스면 `owner_team_id` FK 하나만 둔다 — `share_scope` 류 공유 컬럼 금지("누구까지
+   보이는가"는 부착된 정책의 condition이 표현한다).
 
 ## 보안 주의사항 (필수 — 도메인 구현 시)
 
-엔진의 default-deny 코어는 견고하지만, **신뢰 경계와 Tier2 적용은 도메인 구현자가 지켜야** 안전하다.
+1. **JWT claim 발급자 계약(가장 중요)** — 판정 재료 2축(`teamId`/`roleId`)은 판정 그 자체다.
+   발급자(`user-credential.adapter.ts`)는 이 값을 **반드시 서버 측 DB 상태에서만** 채운다.
+   클라이언트 입력을 토큰/엔티티에 복사하면 즉시 권한 상승이다.
+2. **`:id` 라우트에 2차 판정 없으면 cross-team IDOR** — Tier1은 kind 단위라 인스턴스를 구분하지
+   못한다. 안전망: ① `/scaffold`가 `:id` 라우트에 2차 판정 스텁을 생성, ② convention-reviewer가
+   누락을 리뷰에서 잡는다. **도메인 e2e에 "타팀 리소스 접근 → 403(또는 404 마스킹)" 케이스를 반드시
+   포함한다** — 이 케이스가 없으면 2차 판정을 빠뜨려도 아무도 모른다.
+3. **조건부 부여는 2차 판정이 있는 액션에만** — 조건을 걸어도 1차(kind 단위)는 미결→관대 발동으로
+   통과하므로, 백스톱이 없으면 "자기 팀만"이 사실상 무제한 권한이 된다. 현재 2차 판정이 있는 액션은
+   **계정 CRUD(`user:read/manage` — 대상 계정 속성 대조)**, **부착 축(`{team,role,user}:attach/detach_policy`)**,
+   세션 API다. 소유 개념이 없는 관리 리소스(`team:*`/`role:*`/`policy:*`/`attachment:*` 관리 계열)는
+   2차 판정이 없으므로 **저장 관문(zod)이 condition 조합을 400으로 거부**한다(`ACTION_CONDITION_KEYS`) —
+   운영 규율이 아니라 코드가 막는다. 새 관리 액션을 추가하면 2차 판정 유무를 판단해 이 표도 갱신할 것.
+4. **조건 대조의 `null` 계약** — "없음"(미배정·소멸·해소 실패)을 undefined(미결)로 넘기면 관대
+   발동으로 뚫린다. 엔진(`StatementResourcePolicy`의 team→role 해소)과 레퍼런스 서비스는 전부
+   `?? null`로 확정한다 — 도메인이 속성을 직접 넘길 때도 동일하게.
+5. **시크릿 하드닝** — `JWT_SECRET`·`REFRESH_TOKEN_SECRET`·`SESSION_SECRET`은 prod/stage에서
+   약한값/기본값/AT=RT 동일이 부팅 거부된다(`env.schema.ts`). HS256 대칭키라 인가 모델 전체가
+   시크릿 무결성에 달려 있다.
+6. **blocklist는 기본 fail-open** — Redis 장애 시 강제 로그아웃이 무력화된다. AT TTL을 짧게(15분)
+   유지한다. 즉시 무효화가 critical하면 `REDIS_REQUIRED=true` + `AUTH_BLOCKLIST_FAIL_CLOSED=true`.
+7. **권한 회수는 3경로가 전부 즉시다**: detach(개인 — live 조회) / deprecated(일괄) / 캐시
+   무효화(천장·역할 — 버전 INCR). **세션 무효화가 필요한 것은 클레임 재료 변경뿐**(위 "세션 계층" 참조).
+8. **`jti` 필수 / 가드는 HTTP 전용 / 레이트리밋** — 발급자는 모든 토큰에 `jti`를 넣는다(`AuthGuard`가
+   부재를 거부). `AuthGuard`/`PolicyGuard`는 non-http에서 통과한다 — WebSocket/microservice 도입 시
+   전용 가드를 붙인다. `ThrottlerGuard` 전역(60s/100req) + 인증 라우트 `@Throttle`(login 5/분).
+9. **시드 문서는 검산 테스트로 고정** — `tests/unit/identity/seed.spec.ts`가 zod + SQL 리터럴 불변식 +
+   **천장∩부여 evaluate 검산**으로 "천장 커버리지 밖이라 항상 죽는 데드 시드"를 차단한다. 새 시드
+   문서는 반드시 이 검산에 추가.
 
-1. **발급자 계약 (가장 중요)** — `teams`/`globalRoles`/`role`은 JWT claim이고 엔진은 무조건 신뢰한다. 토큰 발급자(로그인)는 이 값을 **반드시 서버 측 DB 상태에서만** 채운다. 클라이언트 입력(가입 body의 role 등)을 토큰/엔티티에 복사하면 즉시 권한 상승이다. identity는 `CreateUserRequest`에 `globalRoles`/`role` 필드를 두지 않고 `User.create`가 `globalRoles`를 항상 `[]`로 만들어 이를 차단한다. `SUPER`는 전체 bypass이므로 **보호된 관리자 출처에서만** 부여한다.
-2. **인스턴스 라우트(`:id`)는 Tier2 필수** — Tier1은 capability 등급만 본다. 대상 리소스가 actor 소유인지는 보지 않으므로, `:id` 라우트는 **반드시** service에서 `loadAndAuthorize(...)`를 호출한다. 빠뜨리면 cross-team IDOR가 가능하다. 컨트롤러→service 호출은 정적으로 강제할 수 없어(가드/dep:check 불가) **안전망은 두 가지**다: ① `/scaffold`가 `:id` 라우트에 `loadAndAuthorize` 스텁을 생성, ② `convention-reviewer`가 누락을 리뷰에서 잡는다. (인가 실패는 기본 403. 존재가 민감하고 ID가 추측 가능하면 `loadAndAuthorize(loader, policy, actor, action, id, { maskNotFound: () => XXX_EXCEPTIONS.NOT_FOUND() })`로 read를 404 마스킹 — loader의 미존재 예외와 같은 팩토리를 넘겨야 403/404가 구분 불가능해진다. identity `getUser`가 레퍼런스.)
-3. **시크릿 하드닝** — `JWT_SECRET`·`REFRESH_TOKEN_SECRET`·`SESSION_SECRET`은 prod/stage에서 약한값/기본값/AT=RT 동일이 부팅 거부된다(`env.schema.ts`). HS256 대칭키라 인가 모델 전체가 시크릿 무결성에 달려 있다 — crown jewel로 관리.
-4. **blocklist는 기본 fail-open** — Redis 장애 시 강제 로그아웃이 무력화된다. access token TTL을 짧게(15분) 유지한다. 즉시 무효화가 critical하면 `REDIS_REQUIRED=true` + **`AUTH_BLOCKLIST_FAIL_CLOSED=true`**로 전환한다(Redis 불가 시 401 — 가용성↓ 대신 무효화 보장).
-5. **권한 강등/추방 즉시 반영 (세션 epoch)** — AT에 `epoch` 클레임이 실리고 `AuthGuard`가 `session:epoch:{userId}`(Redis)와 대조한다. 권한 회수·추방 시 `AuthService.revokeAllSessions(userId)`(epoch +1)를 호출하면 해당 사용자의 기존 AT가 다음 요청부터 전부 무효화된다(blocklist의 jti 단위 무효화와 달리 **사용자 단위**). 미호출 시 기존 동작과 동일(권한 변경이 최대 AT TTL만큼 지연). epoch 조회도 fail-open.
-6. **`jti` 필수** — `jti` 없는 토큰은 무효화 불가 → `AuthGuard`가 **거부**한다. 발급자는 모든 토큰에 `jti`를 넣는다.
-7. **가드는 HTTP 전용** — `AuthGuard`/`PolicyGuard`는 non-http에서 통과한다. WebSocket/microservice 도입 시 전용 가드를 붙인다.
-8. **레이트리밋** — `ThrottlerGuard`가 전역(60s/100req), 인증 라우트는 `@Throttle`로 더 조인다(login 5/분). brute-force/credential-stuffing 방어.
+## 부록: v1 매트릭스 → v2 statement
 
-## 향후 확장
+| 축        | v1 (매트릭스 RBAC)                                       | v2 (statement 엔진)                                                     |
+| --------- | -------------------------------------------------------- | ----------------------------------------------------------------------- |
+| 권한 표현 | 코드에 하드코딩된 역할×액션 매트릭스                     | **정책이 데이터** — statement 문서(zod 관문) + DB 부착                  |
+| 판정기    | 동기 `can()`(JWT claim만) + `ResourcePolicy` 베이스 분산 | 순수 함수 `evaluate` 집중, 도메인 책임은 kind 명명+소유 추출 2개로 축소 |
+| 전권      | `GlobalRole.SUPER` 전역 bypass                           | 폐지 — 전권도 정책 문서(`super_admin`)                                  |
+| 인스턴스  | `ResourcePolicy.canRead/...` 도메인 코드                 | 같은 evaluate를 2차에서 실물 속성으로 호출(2-pass 계약)                 |
+| 목록      | service가 직접 팀 스코프 하드코딩                        | 정책을 집합 대수로 컴파일해 WHERE 주입(`ListTeamScopeResolver`)         |
+| 위임      | 불가(코드 수정 필요)                                     | 부착 API — 팀장이 `target.team_id` 조건 문서를 자기 팀원에게 부착       |
 
-- **DB 오버레이**: 역할×액션 매트릭스를 런타임 편집하려면 `AccessPolicyProvider`를 DB 구현으로 교체(코드 기본 + DB 오버레이).
-- **명시적 deny / 조건(Condition)**: IAM처럼 `effect: deny` 우선순위나 시간/IP/속성 조건이 필요하면 `AccessPolicyProvider`/매트릭스를 statement 모델로 확장.
-- **비대칭 서명(RS/ES)**: 검증자가 발급키를 갖지 않도록 AT를 비대칭으로 전환(현재 `JWT_ALGORITHM` enum은 HMAC 계열).
+전환 이유: 권한 변경(위임·회수·확장)이 배포 없이 데이터로 가능해야 하고, "조건부 문서가 무제한
+권한이 되는" 류의 오용을 저장 관문과 타입 시스템이 막아야 하기 때문. 판정을 DB/Redis 무의존
+순수 함수로 격리해 유닛 스펙으로 완전 검증한다.

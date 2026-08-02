@@ -202,53 +202,53 @@ rules:
 
   # ── AC: 05-access-control.md ──
   - id: AC-001
-    statement: '보호 라우트에는 반드시 `@Requires(action, resourceType)`를 선언하고, 인증 불필요 라우트만 `@Public()`을 쓴다. 둘 다 없으면 default-deny로 거부된다(인증만으로 통과하지 않는다).'
+    statement: '보호 라우트에는 반드시 `@Requires(actionCode)`를 선언하고, 인증 불필요 라우트만 `@Public()`을 쓴다. 둘 다 없으면 default-deny로 거부된다(인증만으로 통과하지 않는다). 액션 코드는 `action.codes.ts` 레지스트리에 등록된 것만 쓴다.'
     severity: error
     enforcement:
       type: review-only
     doc: '05-access-control.md#새-엔드포인트-체크리스트'
 
   - id: AC-002
-    statement: '인스턴스 라우트(`:id`)는 반드시 service에서 엔티티 로드 후 `loadAndAuthorize(...)`(또는 `policy.authorize`)를 호출한다. 빠뜨리면 cross-team IDOR가 가능하다. 단, 이 규칙은 역할에 부여된 팀-스코프 리소스(user 등)에 적용된다 — 매트릭스가 어떤 역할에도 capability를 주지 않는 SUPER 전용 구조 리소스(team/role)는 의도적으로 Tier2가 없다.'
+    statement: '인스턴스 라우트(`:id`)는 반드시 service에서 2차 판정을 한다 — 소유 리소스는 `loadAndAuthorize`/`StatementResourcePolicy.authorize`, 행위 대상이 사람인 액션은 provider.check + `target` 실물 속성. Tier1은 kind 단위라 인스턴스를 구분하지 못하므로, 빠뜨리면 조건부 위임이 관대 발동으로 통과해 cross-team IDOR가 된다.'
     severity: error
     enforcement:
       type: review-only
     doc: '05-access-control.md#보안-주의사항-필수--도메인-구현-시'
 
   - id: AC-003
-    statement: 'JWT claim(`teams`/`globalRoles`/`role`)은 반드시 서버 측 DB 상태에서만 채운다. 클라이언트 입력을 토큰/엔티티에 복사하면 즉시 권한 상승이다.'
+    statement: 'JWT claim(판정 재료 2축 `teamId`/`roleId`)은 반드시 서버 측 DB 상태에서만 채운다. 클라이언트 입력을 토큰/엔티티에 복사하면 즉시 권한 상승이다.'
     severity: error
     enforcement:
       type: review-only
     doc: '05-access-control.md#보안-주의사항-필수--도메인-구현-시'
 
   - id: AC-004
-    statement: '`SUPER`(전체 bypass)는 보호된 관리자 출처에서만 부여한다.'
+    statement: '전역 bypass를 새로 만들지 않는다 — 관리자 전권도 정책 문서(builtin `super_admin`)를 관리 팀 소속 주체의 천장·부여에 부착해 표현한다. 판정 경로에 역할 이름·플래그 기반 우회 분기를 추가하는 것을 금지한다.'
     severity: error
     enforcement:
       type: review-only
-    doc: '05-access-control.md#보안-주의사항-필수--도메인-구현-시'
+    doc: '05-access-control.md#관리자-전권-구-super의-대체'
 
   - id: AC-005
-    statement: '일반 역할에 `team`/`role` capability를 부여하려면 Tier2 백스톱이 없어 cross-team 노출이 생기므로 반드시 `ResourcePolicy`를 함께 추가한다.'
+    statement: '액션 코드·리소스 kind 레지스트리는 append-only다 — rename·삭제는 저장된 정책 문서를 조용히 죽인다. 액션 영역은 도메인 이름이 아니라 판정 대상(리소스 종류)으로 짓는다(`user:manage` ○ / `identity:manage_user` ×).'
     severity: error
     enforcement:
       type: review-only
-    doc: '05-access-control.md#identity-레퍼런스-매트릭스-modulesidentityaccessidentity-accessmatrixts'
+    doc: '05-access-control.md#새-엔드포인트-체크리스트'
 
   - id: AC-006
-    statement: '리소스 존재 자체가 민감하고 ID가 추측 가능(순차 정수 등)하면 `loadAndAuthorize`에 `maskNotFound`로 read 인가 실패를 404로 마스킹하고, loader의 미존재 예외와 같은 팩토리를 넘겨 403/404를 구분 불가능하게 한다.'
+    statement: '리소스 존재 자체가 민감하고 ID가 추측 가능(순차 정수 등)하면 2차 판정 거부를 404로 마스킹한다(`loadAndAuthorize`의 `maskNotFound` 또는 서비스 직접 처리). loader의 미존재 예외와 같은 팩토리를 넘겨 403/404를 구분 불가능하게 한다.'
     severity: warn
     enforcement:
       type: review-only
-    doc: '05-access-control.md#tier-2--abac-resourcepolicytentity-소속팀-소유권'
+    doc: '05-access-control.md#tier-2--2차-판정-실물-속성-확정-대조'
 
   - id: AC-007
-    statement: '목록 조회는 service에서 actor의 소속팀(들)으로 스코프한다(SUPER는 전체) — cross-team 정보 노출 방지.'
+    statement: '목록 조회는 `ListTeamScopeResolver`가 계산한 인가 스코프를 repository WHERE로 주입한다 — 행 단위 판정 반복 금지, scopeAxis(owner/target)를 목록마다 판단한다. 스코프 미주입은 조건부 위임 주체에게 전체가 노출되는 cross-team 유출이다.'
     severity: error
     enforcement:
       type: review-only
-    doc: '05-access-control.md#tier-2--abac-resourcepolicytentity-소속팀-소유권'
+    doc: '05-access-control.md#목록list-스코프'
 
   - id: AC-008
     statement: '발급자는 모든 토큰에 `jti`를 넣는다. `jti` 없는 토큰은 blocklist 무효화가 불가하므로 `AuthGuard`가 거부한다.'
@@ -265,11 +265,25 @@ rules:
     doc: '05-access-control.md#보안-주의사항-필수--도메인-구현-시'
 
   - id: AC-010
-    statement: '권한 회수·팀 추방 시 `AuthService.revokeAllSessions(userId)`를 호출해 기존 access token을 즉시 무효화한다. 미호출 시 최대 AT TTL만큼 권한 변경이 지연된다.'
+    statement: '클레임 재료(teamId/roleId)가 바뀌거나 계정이 로그인 불가 상태가 되면 저장 성공 후 `SESSION_REVOCATION_PORT`의 `revokeAllSessions(userId)`를 호출한다(epoch+RT family+원장 마감). 정책 부착/회수는 세션 무효화가 필요 없다 — 부여 문서는 클레임이 아니라 매 요청 수집된다.'
+    severity: error
+    enforcement:
+      type: review-only
+    doc: '05-access-control.md#세션-계층과의-관계'
+
+  - id: AC-011
+    statement: '조건 대조 재료의 "없음"(미배정·소멸·해소 실패)은 반드시 null(확정 불일치)로 확정한다(`?? null`). undefined(미결)로 흘리면 조건부 위임이 관대 발동으로 전면 통과한다 — 2-pass 계약의 경계.'
     severity: error
     enforcement:
       type: review-only
     doc: '05-access-control.md#보안-주의사항-필수--도메인-구현-시'
+
+  - id: AC-012
+    statement: '팀 소유 리소스는 `owner_team_id` FK 하나만 둔다 — `share_scope` 류 공유 컬럼 금지. "누구까지 보이는가"는 부착된 정책의 condition이 표현한다(역할 공유는 엔진이 team→role을 해소).'
+    severity: error
+    enforcement:
+      type: review-only
+    doc: '05-access-control.md#정책-문서-statement'
 
   # ── QRY: 10-query-strategy.md ──
   - id: QRY-001

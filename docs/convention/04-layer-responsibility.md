@@ -32,7 +32,7 @@
 ## Controller
 
 - 라우팅과 request binding을 담당한다.
-- 인증/인가 데코레이터를 선언한다 (`@Requires(action, resourceType)`, `@Public` — `05-access-control.md`).
+- 인증/인가 데코레이터를 선언한다 (`@Requires(actionCode)`, `@Public` — `05-access-control.md`).
 - DTO validation을 통과한 입력을 서비스로 전달한다.
 - 응답은 기본적으로 `R.data`, `R.list`, `R.page`, `R.cursorPage`, `R.empty`를 사용한다.
 - 역할이 다르면 public/admin controller를 분리한다.
@@ -76,14 +76,16 @@ UserReadService; // getUserList, getUser, 스코프 필터, 접근 제어
 도메인 정책 판단(접근 권한, 상태 전이 가능 여부 등)이 서비스에서 반복되면 `*.policy.ts`로 분리한다.
 
 ```typescript
-// user.resource-policy.ts — 팀 소유권 등 엔티티 단위 규칙은 ResourcePolicy를 상속한다 (05-access-control.md)
+// project.resource-policy.ts — 팀 소유 리소스의 2차 판정은 StatementResourcePolicy를 상속한다 (05-access-control.md)
+// 판정 규칙은 전부 엔진(evaluate)에 있고, 도메인 책임은 kind 명명 + 소유팀 추출 둘뿐이다.
 @Injectable()
-export class UserResourcePolicy extends ResourcePolicy<User> {
-  canUpdate(actor: AuthSubject, resource: User): boolean {
-    return this.isTeamOwner(actor, resource) || this.isSelf(actor, resource);
+export class ProjectResourcePolicy extends StatementResourcePolicy<Project> {
+  readonly resourceKind = 'project'; // 액션 코드의 영역과 일치시킨다
+  ownerTeamIdOf(project: Project): number {
+    return project.ownerTeamId;
   }
-  canDelete(actor: AuthSubject, resource: User): boolean {
-    return this.isTeamOwner(actor, resource) && !this.isSelf(actor, resource);
+  idOf(project: Project): number {
+    return project.id;
   }
 }
 ```
@@ -227,11 +229,10 @@ class User extends BaseEntity {
 }
 
 // 서비스: 바깥(repo·인가·이벤트)을 봐야 하는 흐름
-async updateUser(actor: AuthSubject, id: number, dto: UpdateUserRequest): Promise<UserData> {
-  const user = await loadAndAuthorize((uid) => this.getUserOrThrow(uid), this.policy, actor, Action.UPDATE, id); // I/O + 인가
+async updateUser(actor: PolicyActor, id: number, dto: UpdateUserRequest): Promise<UserData> {
+  const user = await this.authorizeOnTarget(actor, 'user:manage', id); // I/O + 2차 판정(대상 실물 대조)
   if (dto.name !== undefined) user.updateProfile(dto.name);
   if (dto.position !== undefined) {
-    this.policy.authorizeChangeRole(actor, user); // 추가 인가
     user.changePosition(dto.position);            // ← 규칙 자체는 엔티티에 위임
   }
   await this.userRepo.save(user);
@@ -323,8 +324,8 @@ async assignTeam(actorId: number, userId: number) {
 
 // 좋음: B 서비스가 자기 도메인의 검증을 책임지고, A 서비스는 호출만
 // user.service.ts
-async getUser(actor: AuthSubject, id: number): Promise<UserData> {
-  const user = await loadAndAuthorize((uid) => this.getUserOrThrow(uid), this.policy, actor, Action.READ, id);
+async getUser(actor: PolicyActor, id: number): Promise<UserData> {
+  const user = await this.authorizeOnTarget(actor, 'user:read', id, { maskNotFound: true });
   return this.toData(user);  // ✅ 예외 팩토리는 getUserOrThrow 내부에서 USER_EXCEPTIONS.NOT_FOUND()
 }
 ```

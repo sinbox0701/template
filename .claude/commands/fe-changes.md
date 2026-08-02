@@ -55,9 +55,9 @@ R.data ↔ R.list ↔ R.page ↔ R.cursorPage 변경, 페이지네이션 구조 
 
 ### 2.6 권한/인가 변경
 
-- `@Requires(Action.X, '<resourceType>')` 데코레이터 추가/변경/삭제 (Tier1 RBAC)
+- `@Requires('<영역>:<동사>')` 데코레이터 추가/변경/삭제 (Tier1 1차 판정)
 - `@Public()` 추가/제거 (인증 요구 토글)
-- capability 매트릭스(`access/*.matrix.ts`) 또는 `ResourcePolicy`(`access/*.resource-policy.ts`) 소유권 규칙 변경 (Tier2 ABAC)
+- 액션 코드 레지스트리(`action.codes.ts`)·builtin 정책 시드 또는 `StatementResourcePolicy`(`access/*.resource-policy.ts`) 규칙 변경 (2차 판정)
 - 참고: 인가 변경은 Orval 타입을 바꾸지 않는다(런타임 403/401) — FE는 호출 가능 여부·에러 핸들링 관점에서 영향받음.
 
 ### 2.7 실시간 이벤트 변경 (해당 시)

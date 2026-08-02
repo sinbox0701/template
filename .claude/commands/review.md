@@ -54,10 +54,10 @@ Exception: 인라인 예외 생성 금지, 예외 팩토리 상수 사용
 
 ### 5. 접근제어 (05-access-control.md) — default-deny 3-tier
 
-- **Tier1 RBAC**: 보호 라우트는 `@Requires(Action.X, '<resourceType>')`(`@/lib/access-control`) **또는** `@Public()`가 **반드시** 있어야 한다. 둘 다 없으면 `PolicyGuard`가 default-deny로 거부(403) — 인증만으론 통과 못 함.
+- **Tier1 1차 판정**: 보호 라우트는 `@Requires('<영역>:<동사>')`(`@/lib/access-control`) **또는** `@Public()`가 **반드시** 있어야 한다. 둘 다 없으면 `PolicyGuard`가 default-deny로 거부(403) — 인증만으론 통과 못 함. 액션 코드는 레지스트리 등록분만(append-only).
 - **@Public()** (`src/common/decorators/auth-public.decorator.ts`): 비인증 허용(Tier0도 스킵).
-- **Tier2 ABAC**: 인스턴스/소유 리소스 라우트(`:id`, 목록 스코프)는 service에서 `ResourcePolicy.authorize`/`loadAndAuthorize`를 호출했는가(소속팀 소유권). controller `@Requires`만으론 IDOR 못 막음.
-- capability는 역할×액션 매트릭스(`access/*.matrix.ts`)로 정의, 소유권 정제는 `access/*.resource-policy.ts`. JWT claim(teams/globalRoles/role)은 발급자가 DB 기준으로만 채움(클라 입력 신뢰 금지).
+- **Tier2 2차 판정**: 인스턴스/소유 리소스 라우트(`:id`)는 service에서 `StatementResourcePolicy.authorize`/`loadAndAuthorize`(대상이 사람이면 provider.check + `target` 속성, 없음은 `?? null`)를 호출했는가. 목록은 `ListTeamScopeResolver` 스코프를 WHERE로 주입했는가. controller `@Requires`만으론 IDOR 못 막음(조건부 위임이 관대 발동으로 통과).
+- 권한은 정책 문서 부착으로 정의(하드코딩 매트릭스·전역 bypass 금지 — 전권도 `super_admin` 정책). JWT claim(teamId/roleId)은 발급자가 DB 기준으로만 채움(클라 입력 신뢰 금지).
 
 ### 6. 로깅
 

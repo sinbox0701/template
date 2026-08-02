@@ -61,7 +61,7 @@ src/
 
 ### `src/lib`
 
-- `access-control/` — 팀 스코프 RBAC+ABAC 엔진: `@Requires(action, resourceType)` 데코레이터, `PolicyGuard`(Tier1), `ResourcePolicy`(Tier2), `Action` enum, `GlobalRole` enum(SUPER), `AuthSubject` 타입
+- `access-control/` — statement 정책 엔진: `@Requires(actionCode)` 데코레이터, `PolicyGuard`(Tier1 1차 판정), 순수 함수 `evaluate`(2관문)·matchers, `policyDocumentSchema`(zod 저장 관문), 액션/리소스 kind 레지스트리(`action.codes.ts`), `StatementResourcePolicy`(Tier2)·`ListTeamScopeResolver`(목록 스코프), `AuthSubject` 타입
 - `database/` — MikroORM 설정, DB 모듈, 시더, Kysely 읽기 클라이언트(`kysely/` — 복잡 조회용 `KYSELY_DB`, `10-query-strategy.md`)
 - `redis/` — Redis 클라이언트
 - `mail/` — 메일 발송 (현재 no-op 스켈레톤)
