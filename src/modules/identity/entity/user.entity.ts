@@ -2,7 +2,6 @@ import { Ref, ref } from '@mikro-orm/core';
 import { Entity, Enum, Index, ManyToOne, Property } from '@mikro-orm/decorators/legacy';
 
 import { BaseEntity } from '@/common/base/base.entity';
-import { GlobalRole } from '@/lib/access-control';
 
 import { TeamPosition } from '../enum/team-position.enum';
 
@@ -10,7 +9,11 @@ import { Team } from './team.entity';
 
 /**
  * 사용자. 소속팀(Team)에 1개 속하며 팀 내 직위(LEADER/MEMBER)를 가진다.
- * 역할(capability)은 team.role을 통해 전이된다. `globalRoles`는 플랫폼 전역 권한(SUPER 등).
+ *
+ * 판정 재료 2축(팀/역할)은 team·team.role로 전이된다 — AT 클레임(`teamId`/`roleId`)의 출처.
+ * 전역 bypass 필드는 없다: 관리자 전권도 정책 부착(super_admin statement)으로 표현한다.
+ * 직위(position)는 조직 메타데이터다 — 권한은 정책 부착이 결정하며, 팀장 위임은
+ * `user:*` + `target.team_id` 조건 정책을 부착해 표현한다.
  */
 @Entity()
 // email unique는 partial index(soft-delete 후 동일 이메일 재가입 허용).
@@ -37,16 +40,12 @@ export class User extends BaseEntity {
   @Enum(() => TeamPosition)
   position!: TeamPosition;
 
-  @Enum({ items: () => GlobalRole, array: true })
-  globalRoles: GlobalRole[] = [];
-
   static create(params: {
     email: string;
     passwordHash: string;
     name: string;
     team: Team;
     position: TeamPosition;
-    globalRoles?: GlobalRole[];
   }): User {
     const user = new User();
     user.email = params.email;
@@ -54,7 +53,6 @@ export class User extends BaseEntity {
     user.name = params.name;
     user.team = ref(params.team);
     user.position = params.position;
-    user.globalRoles = params.globalRoles ?? [];
     return user;
   }
 

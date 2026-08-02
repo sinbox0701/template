@@ -1,81 +1,106 @@
 import { ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 
-import { IS_PUBLIC_KEY } from '@/common/decorators/auth-public.decorator';
-import {
-  AccessPolicyProvider,
-  Action,
-  AuthSubject,
-  GlobalRole,
-  PolicyGuard,
-  RequiresMetadata,
-} from '@/lib/access-control';
+import { ForbiddenException } from '@/common/exceptions';
+import type { AccessPolicyProvider } from '@/lib/access-control';
+import { AuthSubject } from '@/lib/access-control';
+import { PolicyGuard } from '@/lib/access-control/policy.guard';
 
-interface MockOpts {
-  isPublic?: boolean;
-  requires?: RequiresMetadata;
-  user?: AuthSubject;
-  type?: string;
+/**
+ * PolicyGuard 단위 — Tier1 계약: default-deny(@Requires 필수), @Public 통과,
+ * actor 매핑(AuthSubject→PolicyActor)·kind 유도(액션 영역) 후 provider.check 위임.
+ */
+interface MockProvider {
+  check: jest.Mock;
 }
 
-function makeContext({ user, type = 'http' }: MockOpts) {
-  return {
-    getType: () => type,
-    getHandler: () => () => undefined,
-    getClass: () => class {},
-    switchToHttp: () => ({ getRequest: () => ({ user }) }),
-  } as unknown as ExecutionContext;
+function buildProvider(overrides: Partial<MockProvider> = {}): MockProvider {
+  return { check: jest.fn().mockResolvedValue({ allowed: true, reason: 'granted' }), ...overrides };
 }
 
-function makeReflector({ isPublic, requires }: MockOpts): Reflector {
-  return {
-    getAllAndOverride: jest.fn((key: string) => (key === IS_PUBLIC_KEY ? isPublic : requires)),
+const subject: AuthSubject = { id: 42, jti: 'j', teamId: 10, roleId: 1 };
+
+function buildContext(options: { isPublic?: boolean; requires?: { action: string }; user?: AuthSubject }): {
+  context: ExecutionContext;
+  reflector: Reflector;
+} {
+  const reflector = {
+    getAllAndOverride: jest.fn((key: string) =>
+      key === 'access:requires' ? options.requires : key === 'isPublic' ? options.isPublic : undefined,
+    ),
   } as unknown as Reflector;
+  const context = {
+    getType: () => 'http',
+    getHandler: () => ({}),
+    getClass: () => ({}),
+    switchToHttp: () => ({ getRequest: () => ({ user: options.user }) }),
+  } as unknown as ExecutionContext;
+  return { context, reflector };
 }
 
-function makeGuard(opts: MockOpts, can: boolean) {
-  const provider: AccessPolicyProvider = { can: jest.fn(() => can) };
-  const guard = new PolicyGuard(makeReflector(opts), provider);
-  return { guard, provider };
-}
+const buildGuard = (reflector: Reflector, provider: MockProvider) =>
+  new PolicyGuard(reflector, provider as unknown as AccessPolicyProvider);
 
-const REQ: RequiresMetadata = { action: Action.UPDATE, resourceType: 'scenario' };
-const user: AuthSubject = { id: 1, jti: 'j', globalRoles: [], teams: [{ teamId: 7, role: 'MEMBER' }] };
-
-describe('PolicyGuard', () => {
-  it('http가 아니면 통과한다', () => {
-    const { guard } = makeGuard({ type: 'ws' }, false);
-    expect(guard.canActivate(makeContext({ type: 'ws' }))).toBe(true);
+describe('PolicyGuard (statement Tier1)', () => {
+  it('@Public 라우트는 판정 없이 통과한다', async () => {
+    const provider = buildProvider();
+    const { context, reflector } = buildContext({ isPublic: true });
+    await expect(buildGuard(reflector, provider).canActivate(context)).resolves.toBe(true);
+    expect(provider.check).not.toHaveBeenCalled();
   });
 
-  it('@Public이면 통과한다', () => {
-    const { guard } = makeGuard({ isPublic: true }, false);
-    expect(guard.canActivate(makeContext({ isPublic: true }))).toBe(true);
+  it('default-deny — @Requires가 없으면 거부한다', async () => {
+    const { context, reflector } = buildContext({ user: subject });
+    await expect(buildGuard(reflector, buildProvider()).canActivate(context)).rejects.toThrow(ForbiddenException);
   });
 
-  it('@Requires가 없으면 거부한다(default-deny)', () => {
-    const { guard } = makeGuard({}, true);
-    expect(() => guard.canActivate(makeContext({ user }))).toThrow();
+  it('actor를 매핑하고 kind는 액션 영역에서 유도해 1차 판정한다', async () => {
+    const provider = buildProvider();
+    const { context, reflector } = buildContext({ requires: { action: 'project:read' }, user: subject });
+    await expect(buildGuard(reflector, provider).canActivate(context)).resolves.toBe(true);
+    expect(provider.check).toHaveBeenCalledWith({ userId: 42, teamId: 10, roleId: 1 }, 'project:read', 'res:project/*');
   });
 
-  it('인증 주체가 없으면 거부한다', () => {
-    const { guard } = makeGuard({ requires: REQ }, true);
-    expect(() => guard.canActivate(makeContext({ requires: REQ }))).toThrow();
+  /**
+   * 판정 kind는 **오직 액션 영역**에서 나온다 — 별도 kind 힌트를 받는 경로가 없다는 것이
+   * `@Requires` 1인자화의 전제다(액션 영역 = 리소스 종류 불변식, action.codes.ts).
+   */
+  it('kind는 액션 영역에서 유도된다 — 부착 액션도 예외 없음 (user:attach_policy → res:user/*)', async () => {
+    const provider = buildProvider();
+    const { context, reflector } = buildContext({ requires: { action: 'user:attach_policy' }, user: subject });
+    await buildGuard(reflector, provider).canActivate(context);
+    expect(provider.check).toHaveBeenCalledWith(expect.anything(), 'user:attach_policy', 'res:user/*');
   });
 
-  it('SUPER globalRole은 즉시 통과한다(매트릭스 호출 없음)', () => {
-    const sup: AuthSubject = { id: 1, jti: 'j', globalRoles: [GlobalRole.SUPER], teams: [] };
-    const { guard, provider } = makeGuard({ requires: REQ }, false);
-    expect(guard.canActivate(makeContext({ requires: REQ, user: sup }))).toBe(true);
-    expect(provider.can).not.toHaveBeenCalled();
+  it('영역이 다르면 주소도 따라 바뀐다 (policy:manage → res:policy/*)', async () => {
+    const provider = buildProvider();
+    const { context, reflector } = buildContext({ requires: { action: 'policy:manage' }, user: subject });
+    await buildGuard(reflector, provider).canActivate(context);
+    expect(provider.check).toHaveBeenCalledWith(expect.anything(), 'policy:manage', 'res:policy/*');
   });
 
-  it('매트릭스가 허용하면 통과(주체 컨텍스트로 호출), 거부하면 throw', () => {
-    const allow = makeGuard({ requires: REQ }, true);
-    expect(allow.guard.canActivate(makeContext({ requires: REQ, user }))).toBe(true);
-    expect(allow.provider.can).toHaveBeenCalledWith(user, Action.UPDATE, 'scenario');
+  it('판정 거부(allowed=false)면 403 — 전역 bypass는 없다', async () => {
+    const provider = buildProvider({
+      check: jest.fn().mockResolvedValue({ allowed: false, reason: 'no-ceiling' }),
+    });
+    const { context, reflector } = buildContext({ requires: { action: 'project:read' }, user: subject });
+    await expect(buildGuard(reflector, provider).canActivate(context)).rejects.toThrow(ForbiddenException);
+  });
 
-    const deny = makeGuard({ requires: REQ }, false);
-    expect(() => deny.guard.canActivate(makeContext({ requires: REQ, user }))).toThrow();
+  it('인증 주체가 없으면 거부한다', async () => {
+    const { context, reflector } = buildContext({ requires: { action: 'project:read' } });
+    await expect(buildGuard(reflector, buildProvider()).canActivate(context)).rejects.toThrow(ForbiddenException);
+  });
+
+  it('미배정 축(null)은 그대로 actor에 실린다 — 천장 관문에서 자연 거부되는 재료', async () => {
+    const provider = buildProvider();
+    const unassigned: AuthSubject = { id: 9, jti: 'j', teamId: null, roleId: null };
+    const { context, reflector } = buildContext({ requires: { action: 'project:read' }, user: unassigned });
+    await buildGuard(reflector, provider).canActivate(context);
+    expect(provider.check).toHaveBeenCalledWith(
+      { userId: 9, teamId: null, roleId: null },
+      'project:read',
+      'res:project/*',
+    );
   });
 });

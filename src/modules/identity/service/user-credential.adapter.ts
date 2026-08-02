@@ -18,8 +18,9 @@ function dummyHash(): Promise<string> {
 }
 
 /**
- * auth 모듈의 `UserCredentialPort`(DIP)를 User 도메인으로 구현한다.
- * auth는 User 엔티티를 모르고, 이 어댑터가 user→team→role을 조회해 AuthIdentity로 변환한다.
+ * auth 모듈의 `UserCredentialPort`(DIP)를 identity 도메인으로 구현한다.
+ * auth는 User 엔티티를 모르고, 이 어댑터가 user→team→role을 조회해 AuthIdentity(판정 재료
+ * 2축 — teamId/roleId)로 변환한다. 클레임은 **서버 측 DB 상태에서만** 채운다(발급자 계약).
  */
 @Injectable()
 export class UserCredentialAdapter implements UserCredentialPort {
@@ -40,12 +41,10 @@ export class UserCredentialAdapter implements UserCredentialPort {
 
   private toIdentity(user: User): AuthIdentity {
     const team = user.team.getEntity(); // populate된 소속팀
-    const accessRole = team.role.getEntity(); // populate된 역할
     return {
       id: user.id,
-      globalRoles: user.globalRoles,
-      role: { id: accessRole.id, name: accessRole.name },
-      team: { id: team.id, position: user.position },
+      teamId: team.id,
+      roleId: team.role.id, // Ref — ref.id만 사용(미populate 안전)
     };
   }
 }

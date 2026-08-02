@@ -22,7 +22,6 @@ import { MailModule } from './lib/mail/mail.module';
 import { RedisModule } from './lib/redis/redis.module';
 import { StorageModule } from './lib/storage/storage.module';
 import { AuthModule } from './modules/auth/auth.module';
-import { identityAccessPolicyProvider } from './modules/identity/access/identity-access.provider';
 import { IdentityModule } from './modules/identity/identity.module';
 
 @Module({
@@ -73,12 +72,11 @@ import { IdentityModule } from './modules/identity/identity.module';
   ],
   controllers: [HealthController],
   providers: [
-    // 접근제어 Tier1 매트릭스: identity 도메인이 역할(Role; Red/Blue) 이름 기반 capability 매트릭스를
-    // 바인딩한다(스타터 기본 DenyAll 교체). 합성 루트가 도메인 정책을 주입하는 지점.
-    identityAccessPolicyProvider,
+    // 접근제어 Tier1 판정 계약(ACCESS_POLICY_PROVIDER)은 IdentityModule(@Global)이
+    // statement 엔진(StatementAccessPolicyProvider + DB source + 캐시)으로 바인딩·export한다.
     { provide: APP_GUARD, useClass: ThrottlerGuard }, // 레이트리밋(인증 전에 동작)
     { provide: APP_GUARD, useClass: AuthGuard }, // Tier0 인증
-    { provide: APP_GUARD, useClass: PolicyGuard }, // Tier1 인가 (RBAC)
+    { provide: APP_GUARD, useClass: PolicyGuard }, // Tier1 인가 (statement 1차 판정)
     { provide: APP_INTERCEPTOR, useClass: FrameworkGlobalInterceptor },
     OtelShutdownService,
   ],

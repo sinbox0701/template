@@ -8,20 +8,19 @@ import { ForbiddenException } from '@/common/exceptions';
 
 import { ACCESS_POLICY_PROVIDER, AccessPolicyProvider } from './access-policy.provider';
 import { AuthSubject } from './auth-subject.type';
-import { GlobalRole } from './global-role.enum';
+import { PolicyActor } from './policy-actor.type';
 import { REQUIRES_KEY, RequiresMetadata } from './requires.decorator';
 
 /**
- * PolicyGuard (Tier1 RBAC) — JWT claim만으로 capability를 판정한다(DB 호출 없음).
+ * PolicyGuard (Tier1, statement 1차 판정) — AT 클레임의 판정 재료만으로 kind 단위 판정한다.
  *
  * AuthGuard(인증) 다음 순서로 APP_GUARD에 등록한다. 판정 순서:
  *  1. `@Public()`이면 통과.
  *  2. `@Requires`가 없으면 거부(default-deny).
- *  3. `globalRoles`에 SUPER가 있으면 통과(IAM root bypass).
- *  4. `AccessPolicyProvider`로 (주체 × 액션 × 리소스) capability 판정.
+ *  3. `check(actor, action, res:<kind>/*)` — 부여 관문 ∩ 천장 관문(evaluate).
  *
- * 여기서는 "이 주체의 권한 등급이 이 리소스 타입에 이 액션을 할 수 있나"(클래스 단위)만 본다.
- * "이 **특정 인스턴스**가 actor 소유인가" 같은 인스턴스 단위 규칙은 service의 `ResourcePolicy`(Tier2)에서 본다.
+ * 전역 bypass는 없다 — 관리자 전권도 정책 부착(전권 statement + 관리 팀 천장)으로 표현된다.
+ * 인스턴스 단위 판정(소유 조건)은 service의 2차가 실물 속성으로 본다(2-pass 계약).
  */
 @Injectable()
 export class PolicyGuard implements CanActivate {
@@ -30,7 +29,7 @@ export class PolicyGuard implements CanActivate {
     @Inject(ACCESS_POLICY_PROVIDER) private readonly policy: AccessPolicyProvider,
   ) {}
 
-  canActivate(context: ExecutionContext): boolean {
+  async canActivate(context: ExecutionContext): Promise<boolean> {
     if (context.getType() !== 'http') return true;
 
     const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
@@ -55,10 +54,15 @@ export class PolicyGuard implements CanActivate {
       throw new ForbiddenException('인증 주체를 확인할 수 없습니다.');
     }
 
-    // SUPER 전체 bypass.
-    if (user.globalRoles?.includes(GlobalRole.SUPER)) return true;
-
-    if (!this.policy.can(user, meta.action, meta.resourceType)) {
+    const actor: PolicyActor = {
+      userId: user.id,
+      teamId: user.teamId ?? null,
+      roleId: user.roleId ?? null,
+    };
+    // kind = 액션 영역. 레지스트리 불변식(ActionAreaIsResourceKind)이 등록된 종류임을 보장한다.
+    const kind = meta.action.split(':')[0] as string;
+    const result = await this.policy.check(actor, meta.action, `res:${kind}/*`);
+    if (!result.allowed) {
       throw new ForbiddenException('해당 작업을 수행할 권한이 없습니다.');
     }
 

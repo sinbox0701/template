@@ -4,8 +4,6 @@ import { JwtService, JwtSignOptions } from '@nestjs/jwt';
 
 import { randomUUID } from 'crypto';
 
-import { TeamMembership } from '@/lib/access-control';
-
 import { AuthIdentity } from '../user-credential.port';
 
 /** Access Token 페이로드 (AuthGuard가 읽어 AuthSubject로 주입). */
@@ -14,9 +12,8 @@ interface AccessTokenPayload {
   jti: string;
   typ: 'access'; // 토큰 타입 표식 — RT가 AT로 오용되는 것을 AuthGuard가 거부하기 위함
   epoch: number; // 발급 시점 세션 epoch. AuthGuard가 저장된 epoch와 대조해 사용자 단위 무효화 판정
-  globalRoles: AuthIdentity['globalRoles'];
-  teams: TeamMembership[];
-  role: AuthIdentity['role'];
+  teamId: AuthIdentity['teamId'];
+  roleId: AuthIdentity['roleId'];
 }
 
 /** Refresh Token 페이로드. family 단위로 rotation/재사용 탐지. */
@@ -48,9 +45,8 @@ export class TokenService {
       jti,
       typ: 'access',
       epoch,
-      globalRoles: identity.globalRoles,
-      teams: [{ teamId: identity.team.id, role: identity.team.position }], // teams[].role 슬롯에 직위(position)를 싣는다
-      role: identity.role,
+      teamId: identity.teamId,
+      roleId: identity.roleId,
     };
     const token = await this.jwtService.signAsync(payload); // 모듈 기본: secret + JWT_EXPIRES_IN + HS256
     return { token, jti };

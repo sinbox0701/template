@@ -2,6 +2,11 @@ import { HttpStatus } from '@nestjs/common';
 
 import { HttpException } from '@/common/exceptions';
 
+/** 코드 상수 — 예외 판별(getCode 대조)이 필요한 호출측과 팩토리가 같은 문자열을 물게 한다. */
+export const AUTH_ERROR_CODES = {
+  REFRESH_TOKEN_REUSED: 'AUTH_REFRESH_TOKEN_REUSED',
+} as const;
+
 /**
  * 인증 도메인 예외 팩토리. 인라인 예외 대신 이 상수를 던진다 (CLAUDE.md #3).
  * 코드는 `AUTH_*`로 네임스페이싱한다.
@@ -17,7 +22,7 @@ export const AUTH_EXCEPTIONS = {
     ),
   REFRESH_TOKEN_REUSED: () =>
     new HttpException(
-      'AUTH_REFRESH_TOKEN_REUSED',
+      AUTH_ERROR_CODES.REFRESH_TOKEN_REUSED,
       '재사용된 refresh token이 감지되어 세션을 무효화했습니다. 다시 로그인해주세요.',
       HttpStatus.UNAUTHORIZED,
     ),
@@ -26,5 +31,11 @@ export const AUTH_EXCEPTIONS = {
       'AUTH_ACCOUNT_LOCKED',
       '로그인 시도가 너무 많아 계정이 일시적으로 잠겼습니다. 잠시 후 다시 시도해주세요.',
       HttpStatus.TOO_MANY_REQUESTS,
+    ),
+  SESSION_REVOCATION_FAILED: () =>
+    new HttpException(
+      'AUTH_SESSION_REVOCATION_FAILED',
+      '세션 무효화를 완료하지 못했습니다. 잠시 후 다시 시도해주세요.',
+      HttpStatus.SERVICE_UNAVAILABLE,
     ),
 };

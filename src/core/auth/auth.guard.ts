@@ -7,7 +7,7 @@ import { Request } from 'express';
 
 import { IS_PUBLIC_KEY } from '@/common/decorators/auth-public.decorator';
 import { UnauthorizedException } from '@/common/exceptions';
-import { AuthSubject, GlobalRole, TeamMembership } from '@/lib/access-control';
+import { AuthSubject } from '@/lib/access-control';
 import { RedisClient } from '@/lib/redis/redis.client';
 
 import { BLOCKLIST_PREFIX, SESSION_EPOCH_PREFIX } from './auth.constants';
@@ -17,8 +17,8 @@ interface JwtPayload {
   jti?: string;
   typ?: string;
   epoch?: number;
-  globalRoles?: GlobalRole[];
-  teams?: TeamMembership[];
+  teamId?: number | null;
+  roleId?: number | null;
   [key: string]: unknown;
 }
 
@@ -28,7 +28,8 @@ interface JwtPayload {
  * - `@Public()` 엔드포인트는 인증을 건너뛴다.
  * - `Authorization: Bearer <token>` JWT 서명을 검증한다.
  * - `blocked:{jti}` Redis blocklist를 확인한다(강제 로그아웃된 세션이면 401).
- * - 페이로드를 `request.user`(AuthSubject)로 주입한다.
+ * - 페이로드를 `request.user`(AuthSubject)로 주입한다 — 판정 재료 2축(teamId/roleId)은
+ *   미표기(구버전 토큰)를 null(미배정)로 정규화한다: PolicyGuard가 undefined를 다시 해석하지 않게.
  *
  * 토큰 발급/리프레시·blocklist 등록(로그인/로그아웃)·사용자 저장소는 도메인 단계에서 구현한다.
  * APP_GUARD 순서: AuthGuard(인증) → PolicyGuard(인가).
@@ -104,8 +105,8 @@ export class AuthGuard implements CanActivate {
       ...payload,
       id: payload.sub,
       jti: payload.jti, // 위에서 부재를 거부했으므로 항상 존재
-      globalRoles: payload.globalRoles ?? [],
-      teams: payload.teams ?? [],
+      teamId: payload.teamId ?? null,
+      roleId: payload.roleId ?? null,
     };
     request.user = subject;
 

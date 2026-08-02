@@ -6,9 +6,13 @@ import { BaseRepository } from '@/common/base/base.repository';
 import { GetUserListRequest } from '../dto/get-user.dto';
 import { User } from '../entity/user.entity';
 
-/** 목록 조회 스코프(Tier2). `teamIds`가 주어지면 해당 소속팀들로 제한한다. */
+/**
+ * 목록 조회 스코프(인가 스코프 → WHERE 주입). `teamIds`는 포함(IN), `excludedTeamIds`는
+ * 제외(NOT IN) — 목록 스코프 컴파일러(`ListTeamScopeResolver`)의 `teams`/`all` 결과와 1:1.
+ */
 export interface UserSearchScope {
   teamIds?: number[];
+  excludedTeamIds?: number[];
 }
 
 /**
@@ -54,6 +58,7 @@ export class UserRepository extends BaseRepository<User> {
     const where: FilterQuery<User> = {};
     if (query.q) where.name = { $ilike: `%${query.q}%` };
     if (scope?.teamIds !== undefined) where.team = { $in: scope.teamIds };
+    else if (scope?.excludedTeamIds !== undefined) where.team = { $nin: scope.excludedTeamIds };
     return this.findPage(where, {
       offset: query.offset,
       limit: query.limit,

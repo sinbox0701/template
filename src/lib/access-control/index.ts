@@ -1,16 +1,44 @@
-export type { AccessPolicyProvider, RoleActionMatrix, RoleResolver } from './access-policy.provider';
+export type { AccessPolicyProvider } from './access-policy.provider';
+export { ACCESS_POLICY_PROVIDER } from './access-policy.provider';
+export type { ActionCode, ResourceKind } from './action.codes';
 export {
-  ACCESS_POLICY_PROVIDER,
-  DenyAllAccessPolicyProvider,
-  StaticAccessPolicyProvider,
-} from './access-policy.provider';
-export type { ActionLike } from './action.enum';
-export { Action } from './action.enum';
-export type { AuthSubject, TeamMembership } from './auth-subject.type';
+  ACTION_AREAS,
+  ACTION_CODES,
+  ACTION_CONDITION_KEYS,
+  CONDITION_RESTRICTED_ACTIONS,
+  isRegisteredAction,
+  isValidActionPattern,
+  RESOURCE_KINDS,
+} from './action.codes';
+export type { AuthSubject } from './auth-subject.type';
+export type { PolicyCacheInvalidator, PolicyCacheVersionSource } from './cached-policy-document.source';
+export { CachedPolicyDocumentSource, InMemoryPolicyCacheVersion } from './cached-policy-document.source';
 export { CurrentUser } from './current-user.decorator';
-export { GlobalRole } from './global-role.enum';
+export type { EvaluationInput, EvaluationReason, EvaluationResult } from './evaluate';
+export { evaluate } from './evaluate';
+export type { InMemoryAttachments } from './in-memory-policy-document.source';
+export { InMemoryPolicyDocumentSource } from './in-memory-policy-document.source';
+export type { ListTeamScope } from './list-filter';
+export { ListTeamScopeResolver } from './list-filter';
+export type { AuthorizingPolicy } from './load-and-authorize';
+export { loadAndAuthorize } from './load-and-authorize';
+export type { ConditionContext, ConditionMatchResult } from './matchers';
+export {
+  coversResource,
+  matchCondition,
+  matchesAction,
+  matchesActionPattern,
+  overlapsResource,
+  parseResource,
+} from './matchers';
 export { PolicyGuard } from './policy.guard';
+export type { ConditionKey, PolicyCondition, PolicyDocument, PolicyEffect, PolicyStatement } from './policy.schema';
+export { CONDITION_KEYS, policyDocumentSchema, RESOURCE_PATTERN } from './policy.schema';
+export type { PolicyActor, ResourceAttributes, TargetAttributes } from './policy-actor.type';
+export { toPolicyActor } from './policy-actor.type';
+export type { PolicyDocumentSource, TeamRoleSource } from './policy-document.source';
+export { collectGrants } from './policy-document.source';
 export type { RequiresMetadata } from './requires.decorator';
 export { Requires, REQUIRES_KEY } from './requires.decorator';
-export type { TeamScoped } from './resource-policy.base';
-export { loadAndAuthorize, ResourcePolicy } from './resource-policy.base';
+export { buildStatementPolicyDeps, StatementResourcePolicy } from './statement.resource-policy';
+export { StatementAccessPolicyProvider } from './statement-access-policy.provider';
