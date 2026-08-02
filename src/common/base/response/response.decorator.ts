@@ -1,5 +1,12 @@
 import { applyDecorators, Type } from '@nestjs/common';
-import { ApiCreatedResponse, ApiExtraModels, ApiOkResponse, ApiProperty } from '@nestjs/swagger';
+import {
+  ApiCreatedResponse,
+  ApiExtraModels,
+  ApiOkResponse,
+  ApiProduces,
+  ApiProperty,
+  getSchemaPath,
+} from '@nestjs/swagger';
 
 import { SuccessEnvelope } from './response.envelope';
 
@@ -114,4 +121,31 @@ export function ApiCursorPageResponse(itemDto: Type) {
 
 export function ApiEmptyResponse() {
   return applyDecorators(ApiExtraModels(SuccessEnvelope), ApiOkResponse({ type: SuccessEnvelope }));
+}
+
+/**
+ * SSE(@Sse) 엔드포인트 응답 문서화. eventDto는 이벤트 1건의 `MessageEvent.data` JSON 모양이며,
+ * SuccessEnvelope(R 봉투)를 적용하지 않는다 — SSE는 인터셉터가 envelope를 스킵한다
+ * (framework-global.interceptor.ts). 배열을 주면 oneOf union으로 선언한다.
+ */
+export function ApiSseResponse(eventDto: Type | Type[], description = 'SSE 이벤트 스트림') {
+  const eventDtos = Array.isArray(eventDto) ? eventDto : [eventDto];
+  if (eventDtos.length === 0) {
+    throw new Error('[ResponseDecorator] ApiSseResponse에는 이벤트 DTO가 1개 이상 필요합니다.');
+  }
+  const schema =
+    eventDtos.length === 1
+      ? { $ref: getSchemaPath(eventDtos[0]) }
+      : { oneOf: eventDtos.map((dto) => ({ $ref: getSchemaPath(dto) })) };
+
+  return applyDecorators(
+    ApiExtraModels(...eventDtos),
+    ApiProduces('text/event-stream'),
+    ApiOkResponse({
+      description,
+      content: {
+        'text/event-stream': { schema },
+      },
+    }),
+  );
 }

@@ -13,6 +13,12 @@ import { z } from 'zod';
  * 도메인 단계에서 이 스키마를 확장한다.
  */
 
+// duration 문자열('60s'/'30m'/'3h'/'7d')만 허용. 형식 위반은 부팅 실패.
+// parseDurationToSeconds(time.util.ts)와 같은 계약 — 여기서 걸러야 잘못된 값이 조용히 다른 의미로 해석되지 않는다.
+const durationString = z
+  .string()
+  .regex(/^[1-9]\d*[smhd]$/, "duration은 '<양수><s|m|h|d>' 형식이어야 합니다 (예: 15m, 7d)");
+
 const booleanFromEnv = z
   .union([z.boolean(), z.enum(['true', 'false', '1', '0'])])
   .transform((v) => v === true || v === 'true' || v === '1');
@@ -82,13 +88,13 @@ const baseEnvSchema = z.object({
   // ── Auth / Session (제네릭) ──
   JWT_SECRET: z.string().min(1).default('change-me-in-production'),
   // AT 수명. 강제 로그아웃 blocklist는 AT TTL 동안만 우회 가능 → 짧게 유지(fail-open 윈도 축소).
-  JWT_EXPIRES_IN: z.string().min(1).default('15m'),
+  JWT_EXPIRES_IN: durationString.default('15m'),
   // 서명/검증 알고리즘. 대칭 JWT_SECRET 기반이므로 HMAC 계열만 허용한다.
   // 비대칭(RS/ES)으로 전환하려면 키 쌍 설정과 함께 이 enum을 확장해야 한다.
   JWT_ALGORITHM: z.enum(['HS256', 'HS384', 'HS512']).default('HS256'),
   // Refresh Token: AT와 분리된 시크릿/수명. RT는 Redis에 저장되어 rotation/재사용 탐지된다.
   REFRESH_TOKEN_SECRET: z.string().min(1).default('change-me-in-production'),
-  REFRESH_TOKEN_EXPIRES_IN: z.string().min(1).default('7d'),
+  REFRESH_TOKEN_EXPIRES_IN: durationString.default('7d'),
   SESSION_SECRET: z.string().min(1).default('change-me-in-production'),
   SESSION_MAX_AGE: z.coerce.number().int().min(0).default(86400000),
   AUTH_MAX_LOGIN_ATTEMPTS: z.coerce.number().int().min(1).default(5),

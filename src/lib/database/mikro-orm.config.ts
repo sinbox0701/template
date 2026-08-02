@@ -20,8 +20,8 @@ export default defineConfig({
   entities: ['./dist/**/entity/*.entity.js'],
   entitiesTs: ['./src/**/entity/*.entity.ts'],
   preferTs: useTsEntities,
-  // 스타터에는 아직 엔티티가 없다. 첫 엔티티 추가 전까지 "No entities discovered" 에러를 끈다.
-  discovery: { warnWhenNoEntities: false },
+  // discovery 실패(엔티티 0개)는 에러로 드러나야 한다 — 조용히 넘기면 메타데이터 기반
+  // 테스트 격리(truncateAll)가 no-op이 되는 회귀를 숨긴다. warnWhenNoEntities 기본값(true) 사용.
   allowGlobalContext: process.env.MIKRO_ORM_ALLOW_GLOBAL_CONTEXT === 'true',
   dbName: process.env.POSTGRES_DB,
   host: process.env.POSTGRES_HOST,
