@@ -15,7 +15,7 @@ describe('integration smoke (db)', () => {
   });
 
   it('connects to Postgres and runs a query', async () => {
-    await truncateAll(orm);
+    await truncateAll(orm.em.fork());
 
     const result = await orm.em.getConnection().execute<{ ok: number }[]>('SELECT 1 as ok');
 

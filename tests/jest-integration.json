@@ -3,6 +3,8 @@
   "rootDir": ".",
   "testEnvironment": "node",
   "setupFiles": ["<rootDir>/_utils/setup-test-env.ts"],
+  "globalTeardown": "<rootDir>/_utils/global-teardown.ts",
+  "maxWorkers": 4,
   "testMatch": ["<rootDir>/**/integration/**/*.integration.spec.ts"],
   "moduleNameMapper": { "^@/(.*)$": "<rootDir>/../src/$1", "^@test-utils/(.*)$": "<rootDir>/_utils/$1" },
   "transformIgnorePatterns": [

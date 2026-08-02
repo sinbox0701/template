@@ -70,15 +70,15 @@ backend-template의 테스트는 **단위(Unit)**, **통합(Integration)**, **E2
 | `tests/jest-integration.json` | 통합 테스트 | `<rootDir>/**/integration/**/*.integration.spec.ts` |
 | `tests/jest-e2e.json`         | E2E 테스트  | `<rootDir>/**/*.e2e-spec.ts`                        |
 
-모든 설정은 `_utils/setup-test-env.ts`를 `setupFiles`로 로드해 `.env.test`를 주입하고, `@/` → `src/`, `@test-utils/` → `tests/_utils/` 모듈 별칭을 매핑한다.
+모든 설정은 `_utils/setup-test-env.ts`를 `setupFiles`로 로드해 `.env.test`를 주입하고(**fallback — 셸/CI env가 이긴다**), `@/` → `src/`, `@test-utils/` → `tests/_utils/` 모듈 별칭을 매핑한다. 통합·e2e 설정은 `globalTeardown`(worker DB 정리)과 `maxWorkers: 4`(병렬)를 함께 선언한다.
 
 ### 실행 명령어
 
 ```bash
 pnpm test                            # 단위 테스트 전체
 pnpm test -- --watch                 # 단위 테스트 watch
-pnpm test:integration                # 통합 테스트 (--runInBand)
-pnpm test:e2e                        # E2E 테스트 (--runInBand, MIKRO_ORM_ENTITY_SOURCE=ts)
+pnpm test:integration                # 통합 테스트 (worker별 DB 병렬, TEST_DB_SUFFIX=it)
+pnpm test:e2e                        # E2E 테스트 (worker별 DB 병렬, TEST_DB_SUFFIX=e2e, MIKRO_ORM_ENTITY_SOURCE=ts)
 pnpm test:cov                        # 커버리지
 pnpm typecheck                       # tsc --noEmit (swc는 타입 체크 안 함)
 ```
@@ -96,11 +96,13 @@ Jest는 `@swc/jest`를 사용한다 (MikroORM v7이 ESM이므로 `ts-jest` 호�
 ```
 tests/
 ├── _utils/
-│   ├── setup-test-env.ts          # .env.test 로드 (모든 jest config의 setupFiles)
+│   ├── setup-test-env.ts          # .env.test 로드 + worker별 Postgres DB/Redis 논리 DB 배정
+│   ├── global-teardown.ts         # worker DB 정리 (결정적 이름만, WITH FORCE)
 │   ├── gwt.template.ts            # Given/When/Then 래퍼 (선택)
 │   ├── helpers/
-│   │   ├── db-test.helper.ts      # truncateAll (metadata 기반 자동 truncate)
-│   │   └── orm-test.helper.ts     # buildTestOrmConfig, initTestOrm
+│   │   ├── db-test.helper.ts      # testDbName + truncateAll (metadata 기반 자동 truncate)
+│   │   ├── logger-test.helper.ts  # silenceFrameworkLogger (실패 주입 스펙의 로그 침묵)
+│   │   └── orm-test.helper.ts     # buildTestOrmConfig(pool 축소), initTestOrm
 │   └── testing-modules/
 │       └── test-auth.guard.ts     # E2E 경량 패턴 인증 시뮬레이션
 ├── <도메인>/
@@ -112,32 +114,45 @@ tests/
 > `@test-utils`는 `tests/_utils`를 가리키는 모듈 별칭이다(`tsconfig.json` + jest `moduleNameMapper`).
 > `tests/_utils/` 안의 파일은 테스트가 아닌 유틸리티다. `.spec.ts` 확장자를 쓰지 않는다.
 
+### 병렬 격리 좌표계 (worker별 Postgres DB × suite별 Redis 대역)
+
+통합·e2e는 **jest worker별로 DB를 분리**해 병렬로 돈다(직렬 `--runInBand` 강제 해소). 격리 축은 둘이다:
+
+- **Postgres**: `setup-test-env.ts`가 `POSTGRES_DB`를 `<base>_<suite>_<workerId>`로 재작성한다(`testDbName` — setup과 teardown이 같은 순수 함수를 공유). DB를 공유하면 truncate가 서로를 밟아 직렬이 강제되기 때문이다. suite 구분자(`TEST_DB_SUFFIX=it|e2e`)는 package.json 스크립트가 주입한다 — 통합·e2e는 별개 jest 프로세스라 worker id가 둘 다 1부터 시작하므로, suite 접두사 없이는 동시 실행 시 `_1`이 정면 충돌한다.
+- **Redis**: suite별로 논리 DB 대역을 **고정 분할**한다(it=1..8, e2e=9..15; 0은 로컬 개발용). 키(epoch/rt/blocklist)가 userId 기반인데 worker마다 별도 Postgres를 쓰므로 같은 id가 여러 worker에 동시에 존재한다 — 논리 DB를 공유하면 한 worker의 무효화가 다른 worker의 세션을 끊는다. **대역 초과는 시끄럽게 실패**한다(setup-test-env가 throw) — 모듈러 배분은 wrap되며 다른 suite의 DB를 조용히 밟고, 증상이 "세션이 랜덤하게 끊긴다"로 나타나 원인을 찾기 어렵기 때문이다.
+
+**teardown은 결정적이다**: `global-teardown.ts`가 `maxWorkers` 기반 이름(1..N)만 `DROP DATABASE ... WITH (FORCE)`로 지운다. `pg_database` 패턴 조회는 금지 — 같은 인스턴스의 다른 프로젝트 DB를 지울 수 있다. 반복 로컬 실행은 `KEEP_TEST_DB=1`로 DB를 남겨 `schema.update` 재사용으로 빨라진다.
+
+**커넥션 총량 규칙**: `maxWorkers`(jest 설정, 현재 4) × 테스트 `pool.max`(orm-test.helper, 현재 5) ≤ Postgres `max_connections`(기본 100, 예약분 제외 97). **어느 한쪽을 바꾸면 이 계산을 다시 한다.**
+
 ### Metadata 기반 자동 truncate (`truncateAll`)
 
-backend-template는 camp-backend의 수동 `TABLES_TO_TRUNCATE` 배열을 제거하고, **ORM 메타데이터에서 테이블 목록을 동적으로 도출**하는 `truncateAll(orm)`을 사용한다.
+수동 테이블 목록(`TABLES_TO_TRUNCATE` 류) 대신 **ORM 메타데이터에서 테이블 목록을 동적으로 도출**하는 `truncateAll(em)`을 사용한다.
 
 ```typescript
 // tests/_utils/helpers/db-test.helper.ts
-export async function truncateAll(orm: MikroORM): Promise<void> {
-  const meta = orm.getMetadata().getAll();
-  const names = Object.values(meta)
-    .filter((m) => Boolean(m.tableName) && !m.abstract && !m.embeddable && !(m as any).virtual)
+export async function truncateAll(em: EntityManager): Promise<void> {
+  const names = [...em.getMetadata().getAll().values()]
+    .filter((m) => Boolean(m.tableName) && !m.abstract && !m.embeddable && !(m as { virtual?: boolean }).virtual)
     .map((m) => `"${m.schema ? m.schema + '"."' : ''}${m.tableName}"`);
   if (!names.length) return;
-  await orm.em.getConnection().execute(`TRUNCATE TABLE ${names.join(', ')} RESTART IDENTITY CASCADE`);
+  await em
+    .getConnection()
+    .execute(`TRUNCATE TABLE ${names.join(', ')} RESTART IDENTITY CASCADE`, [], 'run', em.getTransactionContext());
 }
 ```
 
-- 엔티티를 추가해도 truncate 목록을 손댈 필요가 없다 (camp의 "목록 누락/FK 순서 의존" 버그군 제거).
+- 엔티티를 추가해도 truncate 목록을 손댈 필요가 없다 (수동 배열의 "목록 누락/FK 순서 의존" 버그군 제거).
 - `RESTART IDENTITY CASCADE`로 시퀀스 초기화 + 의존 행 정리를 한 번에 수행한다.
 - ORM 설정이 `createForeignKeyConstraints: true`(DB FK 켜짐)여도, `CASCADE`가 FK 의존 행까지 정리하므로 teardown 순서를 신경 쓸 필요가 없다.
 - abstract / embeddable / virtual 엔티티는 실제 테이블이 없으므로 제외된다.
+- **호출자의 fork(EntityManager)를 받는다** — 스펙이 seed하는 fork의 트랜잭션 컨텍스트에서 실행해야 truncate와 seed가 같은 경계에 놓인다.
 
 `beforeEach`에서 호출해 테스트 간 격리를 보장한다.
 
 ### 통합 테스트 ORM 설정
 
-`tests/_utils/helpers/orm-test.helper.ts`의 `buildTestOrmConfig()`는 앱의 기본 `mikro-orm.config`(default export)를 그대로 반환한다. `initTestOrm()`으로 인스턴스를 초기화한다. 테스트마다 ORM 설정을 중복 정의하지 않는다.
+`tests/_utils/helpers/orm-test.helper.ts`의 `buildTestOrmConfig()`는 운영 `mikro-orm.config`를 **스프레드로 상속**하고 테스트가 바꿔야 하는 축(pool 축소)만 덮는다 — 설정을 통째로 재작성하면 운영과 드리프트가 생긴다(FK·allowGlobalContext가 테스트에서만 다른 세계가 됨). `initTestOrm()`으로 인스턴스를 초기화하며, ORM 설정을 중복 정의하지 않는다. dbName은 덮지 않는다 — worker별 이름은 setup-test-env가 env로 재작성한다.
 
 ```typescript
 import { initTestOrm } from '@test-utils/helpers/orm-test.helper';
@@ -231,10 +246,10 @@ describe('NoteService (Integration)', () => {
 });
 ```
 
-- `--runInBand` 필수 (DB 상태 공유).
+- worker별 DB 덕에 `--runInBand` 없이 병렬로 돈다(위 "병렬 격리 좌표계") — 스펙 간 DB 공유 가정 금지.
 - **엔티티는 명시 주입**한다 — jest에서 glob discovery가 0개라 `initTestOrm()`(glob) 단독으로는 메타데이터가 비어 `truncateAll`/스키마 동기화가 동작하지 않는다.
 - 스키마 동기화는 v7에서 `orm.schema.update()`(구 `updateSchema()` 아님), 사전 `ensureDatabase()`.
-- truncate는 **seed와 같은 fork 컨텍스트**에서 실행한다. 전역 `orm.em` 커넥션은 지연 트랜잭션에 묶여 TRUNCATE가 롤백될 수 있다(`truncateAll(orm)` 헬퍼의 알려진 한계 — 명시 엔티티 + fork 필요).
+- truncate는 **seed와 같은 fork 컨텍스트**에서 실행한다(`truncateAll(em)`이 fork를 받는 이유). 전역 `orm.em` 커넥션은 지연 트랜잭션에 묶여 TRUNCATE가 롤백될 수 있다.
 - actor(AuthSubject)의 `id`는 DB serial PK(`RESTART IDENTITY`로 1부터)와 **충돌하지 않게** 큰 값(예: 1000+)을 쓴다 — 충돌 시 `isSelf` 오판.
 - 데이터 생성은 `em.persist(entity)` + `await em.flush()` (v7에서 `persistAndFlush` 제거됨).
 - Service 분기 로직은 Unit으로, HTTP 파이프라인은 E2E로 보낸다.

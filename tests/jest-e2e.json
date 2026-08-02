@@ -3,6 +3,8 @@
   "rootDir": ".",
   "testEnvironment": "node",
   "setupFiles": ["<rootDir>/_utils/setup-test-env.ts"],
+  "globalTeardown": "<rootDir>/_utils/global-teardown.ts",
+  "maxWorkers": 4,
   "testMatch": ["<rootDir>/**/*.e2e-spec.ts"],
   "testPathIgnorePatterns": ["/node_modules/"],
   "moduleNameMapper": { "^@/(.*)$": "<rootDir>/../src/$1", "^@test-utils/(.*)$": "<rootDir>/_utils/$1" },
