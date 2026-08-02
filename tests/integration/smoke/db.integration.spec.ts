@@ -8,6 +8,9 @@ describe('integration smoke (db)', () => {
 
   beforeAll(async () => {
     orm = await initTestOrm();
+    // worker 별 DB 는 빈 채로 생성된다 — 스펙은 자기 스키마를 스스로 동기화한다.
+    // (공유 DB 시절에는 다른 스펙이 만든 테이블에 의존해도 통과했다 — 그 순서 의존을 여기서 끊는다.)
+    await orm.schema.update();
   });
 
   afterAll(async () => {
