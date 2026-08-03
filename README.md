@@ -1,10 +1,26 @@
-# Backend Template
+# NestJS Architecture
 
-도메인에 종속되지 않는 **NestJS 백엔드 스타터**. 인증·접근제어·설정·테스트·관측성·CI·컨벤션·AI 협업 환경(하네스)이
-미리 깔린 상태에서 `src/modules/` 아래에 도메인만 얹으면 된다. `auth` + `identity`(User/Team/Role) 모듈이
-**RBAC+ABAC 레퍼런스 구현**으로 들어 있어, 새 도메인은 이걸 본떠 만든다.
+프로덕션에서 반복된 설계 결정을 "누가 작업해도 같은 품질"의 표준으로 증류한 **NestJS 백엔드 레퍼런스 아키텍처**.
+스타터가 아니라 근거가 달린 설계 결정 모음이다 — 각 결정은 컨벤션 문서·기계 강제 규칙·살아있는 레퍼런스 구현으로 3중 배선되어 있다.
 
-> 전체 정리본(상세 가이드): [Backend Template Guide (Notion)](https://app.notion.com/p/Backend-Template-Guide-38385e04e98280df8d31e6ccf9d1b28e)
+- **statement 정책 엔진 (정책=데이터)** — AWS IAM 컨셉(effect/actions/resources/condition, deny-override)의 정책 문서로 권한을 코드가 아닌 데이터로 관리. DB/Redis 무의존 순수 함수 `evaluate`(2관문: `천장 ∩ (역할 ∪ 개인)`)를 가드(1차, 실물 미로드)와 서비스(2차, 실물 확정 대조)가 공유하는 **2-pass 계약**. 전역 bypass 없음 — 전권도 정책 문서다.
+- **아키텍처 경계를 CI가 강제** — 레이어 방향·모듈 격리·순환 금지 14룰(dependency-cruiser)이 위반 코드를 빌드에서 차단. 컨벤션 규범은 산문이 아니라 룰 레지스트리(`docs/convention/rules.yml`, 룰마다 강제 수단 선언)로 관리되고, 레지스트리↔설정 드리프트는 `pnpm rules:check`가 막는다.
+- **프로덕션급 인증** — RT rotation + 재사용 탐지(family 전체 폐기), 세션 원장(감사 축 — 기록 실패 시 발급 보상), 기기별 강제 로그아웃, argon2id 타이밍 평탄화.
+- **병렬 테스트 인프라** — jest worker별 Postgres DB + suite별 Redis 논리 DB 대역 분할로 통합·e2e까지 병렬 실행, 3계층 테스트가 CI 게이트.
+
+```mermaid
+flowchart LR
+    REQ[Request] --> T0["Tier0 · AuthGuard<br/>jti · blocklist · epoch"]
+    T0 --> T1["1차 · PolicyGuard<br/>@Requires — kind 단위"]
+    T1 --> T2["2차 · Service<br/>실물 속성 확정 대조"]
+    T1 -.-> E(("순수 함수<br/>evaluate"))
+    T2 -.-> E
+```
+
+`auth` + `identity`(User/Team/Role/Policy) 모듈이 살아있는 레퍼런스 구현이고, 새 도메인은 이를 본떠 `src/modules/`에 얹는다.
+**구현 현황**: 엔진 + 레퍼런스 도메인 1벌 — 의도적으로 최소를 유지한다. 아직 없는 것(outbox·metrics 등)은 [docs/tech-debt/](docs/tech-debt/README.md)에 도입 트리거와 함께 문서화되어 있다.
+
+> 전체 정리본(상세 가이드): [Backend Template Guide (Notion)](https://dark-agenda-1b4.notion.site/Backend-Template-Guide-384222cff3e1801f9be5d39b7eb51ccb)
 > 단일 진실 출처는 항상 repo다 — 문서와 코드가 어긋나면 `docs/convention/`·`CLAUDE.md`를 따른다.
 
 ## 목차
@@ -108,7 +124,7 @@ src/
 │   ├── logger/              #   FrameworkLogger (console.* 금지)
 │   └── tracing/             #   OpenTelemetry 트레이싱
 ├── lib/                     # 외부 시스템 연동 인프라
-│   ├── access-control/      #   RBAC+ABAC 엔진 (가드/데코레이터/정책 베이스/평가기)
+│   ├── access-control/      #   statement 정책 엔진 (가드/데코레이터/matchers/순수 함수 evaluate)
 │   ├── database/            #   MikroORM 설정·네이밍 전략·시드·마이그레이션 러너
 │   ├── redis/               #   Redis 클라이언트 (graceful degradation safe*)
 │   ├── session/             #   세션 관리
@@ -116,7 +132,7 @@ src/
 │   └── storage/             #   파일 스토리지 (기본 noop 드라이버)
 └── modules/                 # 비즈니스 도메인 — 새 도메인은 여기에
     ├── auth/                #   인증(토큰/세션) — Compact Feature 예시
-    └── identity/            #   User/Team/Role — Role-Folder + RBAC+ABAC 레퍼런스
+    └── identity/            #   User/Team/Role + 정책/부착/세션 원장 — statement 엔진 레퍼런스
 ```
 
 ### 새 코드를 어디 둘지 (배치 기준)
