@@ -1,5 +1,7 @@
-import { ConditionContext, coversResource, matchCondition, matchesAction, overlapsResource } from './matchers';
+import { ConditionContext, matchCondition, matchesAction } from './matchers';
 import { PolicyStatement } from './policy.schema';
+import { toResourceScope } from './policy-actor.type';
+import { coversResourceName, overlapsResourceName } from './resource-name.matcher';
 
 /**
  * statement 판정기 — 순수 함수. DB·Redis 호출 없음.
@@ -48,7 +50,9 @@ export interface EvaluationResult {
 function allowFires(statement: PolicyStatement, input: EvaluationInput): boolean {
   if (statement.effect !== 'allow') return false;
   if (!matchesAction(statement.actions, input.action)) return false;
-  if (!overlapsResource(statement.resources, input.resource)) return false;
+  // 리소스도 condition과 같은 3값이다 — 미결(변수 재료 미로드)이면 관대하게 발동시키고 2차에서 확정한다.
+  const scope = toResourceScope(input.context.actor);
+  if (overlapsResourceName(statement.resources, input.resource, scope) === 'mismatch') return false;
   return matchCondition(statement.condition, input.context) !== 'mismatch'; // match | indeterminate → 발동
 }
 
@@ -56,7 +60,9 @@ function allowFires(statement: PolicyStatement, input: EvaluationInput): boolean
 function denyFires(statement: PolicyStatement, input: EvaluationInput): boolean {
   if (statement.effect !== 'deny') return false;
   if (!matchesAction(statement.actions, input.action)) return false;
-  if (!coversResource(statement.resources, input.resource)) return false;
+  // deny는 확정 포함만 — 미결은 보류하고 2차로 이월한다(콕집기 deny가 1차에서 죽지 않게).
+  const scope = toResourceScope(input.context.actor);
+  if (coversResourceName(statement.resources, input.resource, scope) !== 'match') return false;
   return matchCondition(statement.condition, input.context) === 'match';
 }
 

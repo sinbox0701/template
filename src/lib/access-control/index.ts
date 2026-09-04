@@ -35,10 +35,27 @@ export { PolicyGuard } from './policy.guard';
 export type { ConditionKey, PolicyCondition, PolicyDocument, PolicyEffect, PolicyStatement } from './policy.schema';
 export { CONDITION_KEYS, policyDocumentSchema, RESOURCE_PATTERN } from './policy.schema';
 export type { PolicyActor, ResourceAttributes, TargetAttributes } from './policy-actor.type';
-export { toPolicyActor } from './policy-actor.type';
+export { toPolicyActor, toResourceScope } from './policy-actor.type';
 export type { PolicyDocumentSource, TeamRoleSource } from './policy-document.source';
 export { collectGrants } from './policy-document.source';
 export type { RequiresMetadata } from './requires.decorator';
 export { Requires, REQUIRES_KEY } from './requires.decorator';
+export type {
+  ParsedResourceName,
+  ResourceName,
+  ResourceNameParts,
+  RoleScope,
+  TeamScope,
+  UserScope,
+} from './resource-name';
+export {
+  anyOfType,
+  formatResourceName,
+  InvalidResourceNameError,
+  parseResourceName,
+  RESOURCE_FULL_WILDCARD,
+} from './resource-name';
+export type { ResourceScopeContext, ScopeMatch } from './resource-name.matcher';
+export { coversResourceName, overlapsResourceName } from './resource-name.matcher';
 export { buildStatementPolicyDeps, StatementResourcePolicy } from './statement.resource-policy';
 export { StatementAccessPolicyProvider } from './statement-access-policy.provider';

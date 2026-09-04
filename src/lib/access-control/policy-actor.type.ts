@@ -11,6 +11,33 @@ export interface PolicyActor {
   teamId: number | string | null;
   /** 역할(권한군; 소속팀의 role). `${actor.role_id}` 치환의 재료이자 역할 부여 조회 키. 미배정이면 null. */
   roleId: number | string | null;
+  /**
+   * 역할 **이름** — 리소스 주소의 role 슬롯(`{role_name}`) 해소용. 미배정이면 null.
+   *
+   * id가 아니라 이름을 쓰는 이유: 역할은 환경을 건너 같은 뜻이라 정책이 스냅샷으로 이식된다.
+   * id로 박으면 다른 환경의 다른 역할을 조용히 가리킨다. (resource-name.ts 참조)
+   */
+  roleName?: string | null;
+  /**
+   * `{role_teams}` 해소용 — 내 역할에 속한 팀 id들.
+   * **`undefined` = 미로드(미결)**, `[]` = 로드했는데 없음(확정 불일치).
+   */
+  roleTeamIds?: readonly (number | string)[];
+}
+
+/** PolicyActor에서 주소 매처가 쓰는 스코프 재료만 추린다. */
+export function toResourceScope(actor: PolicyActor): {
+  userId: string;
+  teamId: string | null;
+  roleName: string | null;
+  roleTeamIds?: readonly string[];
+} {
+  return {
+    userId: String(actor.userId),
+    teamId: actor.teamId === null ? null : String(actor.teamId),
+    roleName: actor.roleName ?? null,
+    roleTeamIds: actor.roleTeamIds?.map(String),
+  };
 }
 
 /**
