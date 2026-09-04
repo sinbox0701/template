@@ -48,9 +48,7 @@ const FINDINGS_TOOL = {
 };
 
 function buildPrompt(diff, rules) {
-  const ruleLines = rules
-    .map((r) => `- ${r.id} [${r.severity}] ${r.statement}`)
-    .join('\n');
+  const ruleLines = rules.map((r) => `- ${r.id} [${r.severity}] ${r.statement}`).join('\n');
   return [
     '너는 이 NestJS 레포의 컨벤션 심사자다. 아래 diff를 아래 룰 목록에 대해서만 심사하라.',
     '',

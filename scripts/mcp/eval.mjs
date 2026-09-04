@@ -65,9 +65,7 @@ function score(includeLow) {
       rows.push(`✖ ${r.fixture} — 호출 실패: ${r.error}`);
       continue;
     }
-    const predicted = new Set(
-      r.findings.filter((f) => includeLow || f.confidence === 'high').map((f) => f.ruleId),
-    );
+    const predicted = new Set(r.findings.filter((f) => includeLow || f.confidence === 'high').map((f) => f.ruleId));
     const expect = new Set(r.expect ?? []);
     const accept = new Set(r.accept ?? []);
     const tp = [...predicted].filter((id) => expect.has(id));
