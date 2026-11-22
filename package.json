@@ -1,5 +1,5 @@
 {
-  "name": "backend-template",
+  "name": "nestjs-architecture",
   "version": "0.1.0",
   "description": "Backend Template — NestJS + MikroORM v7 + PostgreSQL starter",
   "private": true,
